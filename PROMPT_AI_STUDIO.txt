@@ -1,0 +1,8 @@
+Proyek ini adalah aplikasi Jlallah yang SUDAH SELESAI dan sudah diuji. Tugas Anda hanya menjalankannya, bukan membangun ulang.
+
+1. Baca AGENTS.md dan README.md, lalu patuhi aturannya.
+2. Pasang dependensi dari package.json dan jalankan "npm run dev". Server Express dan Vite berjalan bersama di port 3000.
+3. Jangan mengubah struktur folder, tampilan, database, atau autentikasi. Jangan menambahkan Firebase atau Gemini API.
+4. DATABASE_URL kosong adalah kondisi yang normal: aplikasi memakai PostgreSQL tertanam untuk preview.
+5. Bila ada galat, tampilkan pesan galatnya dan perbaiki hanya penyebabnya dengan perubahan sekecil mungkin.
+6. Setelah berjalan, pastikan halaman utama tampil dan GET /api/v1/health mengembalikan {"ok":true}.

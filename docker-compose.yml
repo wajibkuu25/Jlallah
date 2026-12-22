@@ -1,0 +1,21 @@
+services:
+  app:
+    build: .
+    ports: ["3000:3000"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://jlallah:${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}@db:5432/jlallah
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: jlallah
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}
+      POSTGRES_DB: jlallah
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U jlallah"], interval: 5s, retries: 10 }
+    restart: unless-stopped
+volumes:
+  pgdata:
