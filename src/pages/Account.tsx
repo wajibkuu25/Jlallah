@@ -12,7 +12,7 @@ export function Password({ value, onChange, autoComplete }: { value: string; onC
 }
 function Frame({ title, desc, children }: { title: string; desc?: ReactNode; children: ReactNode }) {
   useEffect(() => { document.title = `${title} - Jlallah`; }, [title]);
-  return <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-mist"><header className="bg-navy px-4 py-4 md:px-8"><Link to="/" aria-label="Kembali ke beranda"><Logo light /></Link></header><main className="mx-auto w-full max-w-md px-4 py-10 md:py-16"><h1 className="text-3xl">{title}</h1>{desc && <p className="mt-2 leading-relaxed text-soft">{desc}</p>}<div className="mt-7">{children}</div></main></div>;
+  return <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-mist"><header className="bg-navy px-4 py-4 md:px-8"><div className="mx-auto flex max-w-6xl items-center justify-between"><Link to="/" aria-label="Kembali ke beranda"><Logo light /></Link><Link to="/" className="text-sm font-semibold text-white/85 hover:text-white">Beranda</Link></div></header><main className="mx-auto w-full max-w-md px-4 py-10 md:py-16"><h1 className="text-3xl">{title}</h1>{desc && <p className="mt-2 leading-relaxed text-soft">{desc}</p>}<div className="mt-7">{children}</div></main></div>;
 }
 function useSubmit(path: string, body: () => any, done: () => void) {
   const { signIn } = useAuth();

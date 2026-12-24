@@ -21,6 +21,7 @@ function Side({ items, admin }: { items: Item[]; admin?: boolean }) {
       <Link to="/" className="mb-7 mt-1 px-2"><Logo light /></Link>
       <Nav items={items} />
       <div className="mt-auto space-y-1 border-t border-white/15 pt-4">
+        <Link to="/" className="flex min-h-10 items-center rounded-md px-3 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white">Halaman beranda</Link>
         {user?.role === 'super_admin' && <Link to={admin ? '/belajar' : '/admin'} className="flex min-h-10 items-center rounded-md px-3 text-sm font-semibold text-white/80 hover:bg-white/10">{admin ? 'Lihat sebagai peserta' : 'Buka panel admin'}</Link>}
         <div className="flex items-center gap-2 px-3 py-1"><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{user?.name}</p><p className="truncate text-sm text-white/65">{user?.email}</p></div>
           <button aria-label="Keluar" title="Keluar" onClick={async () => { await signOut(); go('/'); }} className="grid size-10 place-items-center rounded-md hover:bg-white/10"><LogOut className="size-[18px]" /></button></div>
@@ -47,7 +48,7 @@ export function AdminShell() {
   return (
     <div className="min-h-dvh bg-mist lg:pl-60">
       <aside className="fixed inset-y-0 left-0 hidden w-60 overflow-y-auto lg:block"><Side items={ADMIN} admin /></aside>
-      <header className="flex items-center justify-between bg-navy px-4 py-2.5 lg:hidden"><Logo light /><button aria-label="Buka menu" onClick={() => setOpen(true)} className="grid size-11 place-items-center rounded-md text-white hover:bg-white/10"><Menu /></button></header>
+      <header className="flex items-center justify-between bg-navy px-4 py-2.5 lg:hidden"><Link to="/" aria-label="Kembali ke beranda"><Logo light /></Link><button aria-label="Buka menu" onClick={() => setOpen(true)} className="grid size-11 place-items-center rounded-md text-white hover:bg-white/10"><Menu /></button></header>
       {open && <div className="fixed inset-0 z-40 lg:hidden"><button aria-label="Tutup menu" className="absolute inset-0 bg-navy-3/60" onClick={() => setOpen(false)} /><div className="absolute inset-y-0 left-0 w-72 max-w-[85%] overflow-y-auto"><Side items={ADMIN} admin /></div><button aria-label="Tutup menu" onClick={() => setOpen(false)} className="absolute right-3 top-3 grid size-11 place-items-center rounded-md bg-white text-navy"><X /></button></div>}
       <Body />
     </div>
