@@ -7,6 +7,7 @@ const rootDir = process.cwd();
 const assetsDir = path.join(rootDir, 'assets');
 const indexHtml = path.join(rootDir, 'index.html');
 const faviconSvg = path.join(rootDir, 'favicon.svg');
+const demoLoginJs = path.join(rootDir, 'demo-login.js');
 
 async function main() {
   const app = express();
@@ -29,6 +30,11 @@ async function main() {
 
   app.get('/Jlallah/favicon.svg', (_req, res) => {
     res.sendFile(faviconSvg);
+  });
+
+  app.get('/Jlallah/demo-login.js', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(demoLoginJs);
   });
 
   app.get('/', (_req, res) => {
