@@ -23,7 +23,7 @@ async function main() {
     express.static(assetsDir, {
       index: false,
       setHeaders: (res) => {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Cache-Control', 'no-cache');
       },
     }),
   );
