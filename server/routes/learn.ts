@@ -4,6 +4,7 @@ import { sql } from '../db';
 import { audit, bad, h, idParam, paging, parse } from '../lib/http';
 import { requireAuth } from '../lib/auth';
 import { attemptPayload, examSections, examShortage, finishAttempt, loadAttempt, reviewAccess, saveProgress, startExam, startPractice } from '../lib/engine';
+import { scheduleSpreadsheetSync } from '../lib/drive';
 import { fullQuestions } from '../lib/questions';
 import { buildInsights, recommend, userBreakdown } from '../lib/analytics';
 import type { Row } from '../db';
@@ -92,6 +93,7 @@ learnRouter.post('/attempts/:id/finish', h(async (req) => {
     if ('finished' in r) return { id: a.id, status: 'selesai' };
   }
   await finishAttempt(a.id, a.expires_at && Date.now() >= +new Date(a.expires_at) - 1000 ? 'waktu_habis' : 'manual');
+  scheduleSpreadsheetSync();
   return { id: a.id, status: 'selesai' };
 }));
 

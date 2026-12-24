@@ -11,7 +11,9 @@ import { parseExcel, parseWord, type ParsedImage } from '../lib/importer';
 import { excelTemplate, wordTemplate } from '../lib/templates';
 import { examSections, examShortage, loadAttempt } from '../lib/engine';
 import { resultPayload, userStats } from './learn';
-import { authUrl, backupToDrive, createBackup, disconnectDrive, driveConnected, driveStatus, prepareFolders, processQueue, queueDrive, queueMissingMedia } from '../lib/drive';
+import fs from 'node:fs';
+import path from 'node:path';
+import { authUrl, backupToDrive, connectAppsScript, createBackup, disconnectDrive, driveConnected, driveStatus, prepareFolders, processQueue, queueDrive, queueMissingMedia, restoreFromDrive, scheduleSpreadsheetSync, syncAllToSpreadsheet } from '../lib/drive';
 
 export const adminRouter = Router();
 adminRouter.use(requireAuth, requireAdmin);
@@ -119,7 +121,8 @@ adminRouter.get('/questions', h(async (req) => {
   if (str(req.query.q)) add('(q.body ILIKE ? OR q.code ILIKE ?)', likeEscape(str(req.query.q)));
   const where = w.join(' AND ');
   const [c] = await sql(`SELECT count(*)::int AS n FROM questions q WHERE ${where}`, p);
-  const items = await sql(`SELECT q.id, q.code, q.body, q.type, q.difficulty, q.status, q.updated_at, c.code AS category, s.name AS subcategory
+  const items = await sql(`SELECT q.id, q.code, q.body, q.type, q.difficulty, q.status, q.updated_at, c.code AS category, s.name AS subcategory,
+      EXISTS (SELECT 1 FROM question_options o WHERE o.question_id=q.id AND o.media_id IS NOT NULL) AS has_option_media
     FROM questions q JOIN categories c ON c.id=q.category_id LEFT JOIN subcategories s ON s.id=q.subcategory_id WHERE ${where} ORDER BY q.updated_at DESC, q.code LIMIT ${limit} OFFSET ${offset}`, p);
   return { items, total: c.n, page, limit };
 }));
@@ -146,6 +149,7 @@ async function save(req: Request, id?: string) {
     return out;
   });
   void queueMissingMedia().catch(() => {});
+  scheduleSpreadsheetSync();
   return r;
 }
 adminRouter.post('/questions', h((req) => save(req)));
@@ -160,6 +164,7 @@ adminRouter.post('/questions/bulk', h(async (req) => {
     } else await q('UPDATE questions SET status=$2, updated_at=now() WHERE id=ANY($1::uuid[]) AND deleted_at IS NULL', [b.ids, b.action]);
     await audit(req, `soal.massal.${b.action}`, { jumlah: b.ids.length }, q);
   });
+  scheduleSpreadsheetSync();
 }));
 
 // ---------- Gambar ----------
@@ -276,6 +281,7 @@ adminRouter.post('/imports/:id/confirm', h(async (req) => {
     return rows.length;
   });
   void queueMissingMedia().catch(() => {});
+  scheduleSpreadsheetSync();
   return { imported: n };
 }));
 adminRouter.post('/imports/:id/cancel', h(async (req) => {
@@ -421,6 +427,35 @@ adminRouter.post('/drive/connect', h(async (req) => {
   if (!s.oauthReady) throw bad(`Lengkapi dulu di environment server: ${s.missing.join(', ')}.`);
   return { url: authUrl(signState(req.user!.id), baseUrl(req)) };
 }));
+adminRouter.post('/drive/apps-script', h(async (req) => {
+  const b = parse(z.object({ url: z.string().trim().min(10).max(500), token: z.string().max(200).optional() }), req.body);
+  const res = await connectAppsScript(b.url, b.token);
+  await audit(req, 'drive.hubungkan', { mode: 'apps_script', folderId: res.folderId || config.google.rootFolderId, spreadsheetId: res.spreadsheetId || null });
+  // Langsung antrekan gambar soal/jawaban dan sinkronkan seluruh tabel ke Google Spreadsheet.
+  void queueMissingMedia().catch(() => {});
+  const sheetRes = await syncAllToSpreadsheet().catch(() => null);
+  return {
+    ok: true,
+    folderId: res.folderId || config.google.rootFolderId,
+    folderName: res.folderName || null,
+    spreadsheetId: sheetRes?.spreadsheetId || res.spreadsheetId || null,
+    spreadsheetUrl: sheetRes?.spreadsheetUrl || res.spreadsheetUrl || null,
+  };
+}));
+adminRouter.post('/drive/sync-sheets', h(async (req) => {
+  const out = await syncAllToSpreadsheet();
+  await audit(req, 'drive.sinkron_spreadsheet', { sheetsUpdated: out.sheetsUpdated, totalRows: out.totalRows });
+  return out;
+}));
+adminRouter.get('/drive/script', h(async () => {
+  const folderId = config.google.rootFolderId || '1SEvv78wTlWxXRBkOXR9Ed3Y9wD4nZcDW';
+  const raw = fs.readFileSync(path.resolve(process.cwd(), 'google-apps-script/Code.gs'), 'utf8');
+  return { folderId, code: raw.replace(/1SEvv78wTlWxXRBkOXR9Ed3Y9wD4nZcDW/g, folderId) };
+}));
+adminRouter.post('/drive/restore', h(async () => {
+  const out = await restoreFromDrive();
+  return out;
+}));
 adminRouter.post('/drive/disconnect', h(async (req) => { await disconnectDrive(); await audit(req, 'drive.putuskan'); }));
 adminRouter.post('/drive/sync', h(async (req) => {
   if (!(await driveConnected())) throw new ApiError(409, 'Google Drive belum terhubung.', 'drive_off');
@@ -432,6 +467,7 @@ adminRouter.post('/drive/sync', h(async (req) => {
     if (!x) await queueDrive({ name: t.name, mime: t.mime, folder: t.folder, kind: 'template', data: await t.make() });
   }
   void processQueue();
+  scheduleSpreadsheetSync();
   await audit(req, 'drive.sinkron', { gambarBaru: images });
 }));
 adminRouter.post('/backup/drive', h(async (req) => { const name = await backupToDrive(); await audit(req, 'backup.drive', { name }); return { name }; }));

@@ -26,14 +26,67 @@ function useSubmit(path: string, body: () => any, done: () => void) {
 }
 const homeOf = (r?: string) => (r === 'super_admin' ? '/admin' : '/belajar');
 
+interface DemoAccount { label: string; badge: string; desc: string; role: string; email: string; password: string }
+
 export function Login() {
-  const { user } = useAuth();
+  const { user, signIn } = useAuth();
   const from = (useLocation().state as any)?.from as string | undefined;
+  const st = useLoad(() => api.get<{ demoMode?: boolean; demoAccounts?: DemoAccount[] }>('/auth/status'), []);
   const [f, set] = useState({ email: '', password: '' });
+  const [demoBusy, setDemoBusy] = useState<string | null>(null);
+  const [demoErr, setDemoErr] = useState('');
   const { busy, err, submit } = useSubmit('/auth/login', () => f, () => {});
   if (user) return <Navigate to={from && (user.role === 'super_admin' || !from.startsWith('/admin')) ? from : homeOf(user.role)} replace />;
+  const instantLogin = async (acc: DemoAccount) => {
+    set({ email: acc.email, password: acc.password });
+    setDemoBusy(acc.email);
+    setDemoErr('');
+    try {
+      signIn(await api.post('/auth/login', { email: acc.email, password: acc.password }));
+    } catch (x: any) {
+      setDemoErr(x.message);
+    } finally {
+      setDemoBusy(null);
+    }
+  };
+  const demos = st.data?.demoMode ? (st.data.demoAccounts || []) : [];
   return (
     <Frame title="Masuk">
+      {demos.length > 0 && (
+        <div className="mb-7 space-y-3 rounded-lg border border-line bg-white p-4">
+          <div>
+            <p className="text-sm font-bold text-navy">Login instan uji coba</p>
+            <p className="mt-0.5 text-xs text-soft">Klik tombol masuk untuk langsung mencoba, atau gunakan email dan kata sandi berikut.</p>
+          </div>
+          {demoErr && <Notice tone="merah">{demoErr}</Notice>}
+          <div className="space-y-2.5">
+            {demos.map((acc) => (
+              <div key={acc.email} className="rounded-md border border-line bg-mist/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-navy">{acc.label}</p>
+                    <p className="text-xs text-soft">{acc.desc}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    small
+                    variant={acc.role === 'super_admin' ? 'utama' : 'garis'}
+                    busy={demoBusy === acc.email}
+                    disabled={busy || demoBusy !== null}
+                    onClick={() => void instantLogin(acc)}
+                  >
+                    Masuk instan
+                  </Button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-line/70 pt-2 text-xs text-ink">
+                  <span>Email: <code className="font-semibold text-navy">{acc.email}</code></span>
+                  <span>Sandi: <code className="font-semibold text-navy">{acc.password}</code></span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <form onSubmit={submit} className="space-y-5">{err && <Notice tone="merah">{err}</Notice>}
         <Field label="Email"><input className="input" type="email" required autoComplete="email" autoFocus value={f.email} onChange={(e) => set({ ...f, email: e.target.value })} /></Field>
         <Field label="Kata sandi"><Password value={f.password} autoComplete="current-password" onChange={(password) => set({ ...f, password })} /></Field>

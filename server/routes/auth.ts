@@ -5,6 +5,7 @@ import { config } from '../config';
 import { getSetting, sql } from '../db';
 import { ApiError, audit, bad, h, parse } from '../lib/http';
 import { checkPassword, createUser, hasAdmin, hashPassword, issueTokens, requireAuth, sha256 } from '../lib/auth';
+import { scheduleSpreadsheetSync } from '../lib/drive';
 
 export const authRouter = Router();
 const msg = (m: string) => ({ error: { code: 'rate_limited', message: m } });
@@ -27,6 +28,10 @@ authRouter.get('/status', h(async () => ({
   needsSetup: !(await hasAdmin()),
   setupKeyRequired: config.production,
   registrationOpen: await getSetting('registration_open', true),
+  demoMode: config.demoMode,
+  ...(config.demoMode ? {
+    demoAccounts: config.demoAccounts.map(({ label, badge, desc, role, email, password }) => ({ label, badge, desc, role, email, password })),
+  } : {}),
 })));
 
 /** Membuat Super Admin pertama. Hanya berfungsi selama belum ada satu pun Super Admin. */
@@ -39,6 +44,7 @@ authRouter.post('/setup', signupLimit, h(async (req) => {
   }
   const u = await createUser(b.name, b.email, b.password, 'super_admin');
   await audit(req, 'setup.super_admin', { email: b.email }, undefined, u.id);
+  scheduleSpreadsheetSync();
   return { user: await profile(u.id), ...(await issueTokens(u.id, u.token_version)) };
 }));
 
@@ -47,6 +53,7 @@ authRouter.post('/register', signupLimit, h(async (req) => {
   const b = parse(z.object({ name: nameRule, email: emailRule, password: passwordRule }), req.body);
   const u = await createUser(b.name, b.email, b.password, 'user');
   await audit(req, 'auth.register', { email: b.email }, undefined, u.id);
+  scheduleSpreadsheetSync();
   return { user: await profile(u.id), ...(await issueTokens(u.id, u.token_version)) };
 }));
 

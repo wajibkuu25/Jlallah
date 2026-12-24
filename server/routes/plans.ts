@@ -9,6 +9,7 @@ import { requireAdmin, requireAuth } from '../lib/auth';
 import { getAccess, LEARNING_KEY, learningSettings } from '../lib/access';
 import { grantPremium, stopPremium } from '../lib/plans';
 import { sniffImage } from '../lib/questions';
+import { scheduleSpreadsheetSync } from '../lib/drive';
 
 const REQ = 'r.id, r.package_name, r.days, r.price, r.sender_name, r.status, r.note, r.created_at, r.reviewed_at, (r.proof IS NOT NULL) AS has_proof';
 
@@ -119,6 +120,7 @@ adminPlanRouter.post('/subscription-requests/:id/:action', h(async (req) => {
     await q('UPDATE subscription_requests SET status=$2, note=$3, reviewed_by=$4, reviewed_at=now(), updated_at=now() WHERE id=$1', [r.id, act === 'approve' ? 'disetujui' : 'ditolak', b.note, req.user!.id]);
     const until = act === 'approve' ? await grantPremium(q, r.user_id, r.days, req.user!.id, r.id) : null;
     await audit(req, act === 'approve' ? 'langganan.setujui' : 'langganan.tolak', { email: r.email, name: r.package_name }, q);
+    scheduleSpreadsheetSync();
     return { until };
   });
 }));
@@ -136,11 +138,14 @@ adminPlanRouter.post('/users/:id/premium', h(async (req) => {
   const b = parse(z.object({ days: z.number({ error: 'Isi jumlah hari.' }).int().min(1, 'Minimal 1 hari.').max(3660, 'Maksimal 3660 hari.') }), req.body);
   const u = await target(idParam(req));
   if (u.role === 'super_admin') throw bad('Super Admin sudah punya akses penuh.');
-  return tx(async (q) => { const until = await grantPremium(q, u.id, b.days, req.user!.id); await audit(req, 'pengguna.premium', { email: u.email, hari: b.days }, q); return { until }; });
+  const out = await tx(async (q) => { const until = await grantPremium(q, u.id, b.days, req.user!.id); await audit(req, 'pengguna.premium', { email: u.email, hari: b.days }, q); return { until }; });
+  scheduleSpreadsheetSync();
+  return out;
 }));
 adminPlanRouter.post('/users/:id/free', h(async (req) => {
   const u = await target(idParam(req));
   await tx(async (q) => { if (!(await stopPremium(q, u.id))) throw bad('Pengguna ini sudah memakai paket FREE.'); await audit(req, 'pengguna.free', { email: u.email }, q); });
+  scheduleSpreadsheetSync();
 }));
 adminPlanRouter.post('/users/:id/reset-limits', h(async (req) => {
   const u = await target(idParam(req));

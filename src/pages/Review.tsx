@@ -18,7 +18,10 @@ function Item({ q }: { q: any }) {
       <ul className="mt-4 space-y-1.5">{q.options.map((o: any) => { const me = o.id === q.optionId; return (
         <li key={o.id} className={cx('flex items-center gap-3 rounded-md border px-3 py-2', o.isCorrect ? 'border-hijau bg-hijau/8' : me && !w ? 'border-merah bg-merah/6' : me ? 'border-kuning bg-kuning/12' : 'border-line')}>
           <b className="w-4 text-navy">{o.label}</b><div className="min-w-0 flex-1">{o.body && <Rich text={o.body} />}{o.mediaId && <Gambar small id={o.mediaId} alt={`Pilihan ${o.label}`} />}</div>{w && <span className="angka text-sm font-semibold text-soft">{num(o.weight)} poin</span>}{me && <Badge tone="biru">Jawaban Anda</Badge>}</li>); })}</ul>
-      <p className="mt-4"><span className="text-soft">Jawaban Anda:</span> <b>{mine?.label ?? 'tidak dijawab'}</b><span className="ml-5 text-soft">{w ? 'Bobot tertinggi:' : 'Kunci jawaban:'}</span> <b>{keys.map((k: any) => k.label).join(', ')}</b></p>
+      <div className="mt-4 flex flex-wrap items-start gap-x-6 gap-y-2">
+        <div className="flex flex-wrap items-center gap-2"><span className="text-soft">Jawaban Anda:</span> <b>{mine?.label ?? 'tidak dijawab'}</b>{mine?.mediaId && <Gambar small id={mine.mediaId} alt={`Gambar jawaban Anda (${mine.label})`} />}</div>
+        <div className="flex flex-wrap items-center gap-2"><span className="text-soft">{w ? 'Bobot tertinggi:' : 'Kunci jawaban:'}</span> <b>{keys.map((k: any) => k.label).join(', ')}</b>{keys.filter((k: any) => k.mediaId).map((k: any) => <Gambar key={k.id} small id={k.mediaId} alt={`Gambar kunci ${k.label}`} />)}</div>
+      </div>
       <div className="mt-4 border-t border-line pt-4"><h3 className="mb-1.5">Pembahasan</h3>{q.explanation ? <Rich text={q.explanation} className="leading-relaxed" /> : !q.explanationMedia.length && <p className="text-soft">Belum ada pembahasan untuk soal ini.</p>}{q.explanationMedia.length > 0 && <div className="mt-3 flex flex-wrap gap-3">{q.explanationMedia.map((m: string) => <Gambar key={m} id={m} alt={`Gambar pembahasan ${q.position}`} />)}</div>}</div>
     </article>
   );

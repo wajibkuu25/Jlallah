@@ -17,7 +17,11 @@ async function main() {
     app.get('*', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(distDir, 'index.html')); });
   } else {
     const { createServer } = await import('vite');
-    const vite = await createServer({ server: { middlewareMode: true, allowedHosts: true }, appType: 'spa' });
+    const noHmr = process.env.DISABLE_HMR === 'true';
+    const vite = await createServer({
+      server: { middlewareMode: true, allowedHosts: true, hmr: !noHmr, watch: noHmr ? null : {} },
+      appType: 'spa',
+    });
     app.use(vite.middlewares);
   }
   app.use(errorHandler);
@@ -27,7 +31,12 @@ async function main() {
     console.log(`Jlallah berjalan di http://localhost:${config.port} (database: ${dbKind})`);
     if (dbKind === 'lokal') console.warn('[db] DATABASE_URL belum diisi. Data disimpan di database sementara dan bisa hilang saat server dibuat ulang.');
   });
-  const stop = () => server.close(() => void closeDb().finally(() => process.exit(0)));
+  const stop = () => {
+    const force = setTimeout(() => process.exit(0), 2500);
+    force.unref();
+    server.close(() => void closeDb().finally(() => process.exit(0)));
+    server.closeAllConnections?.();
+  };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

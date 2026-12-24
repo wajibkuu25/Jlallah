@@ -59,15 +59,46 @@ const FITUR = [
 const CARA = [['Buat akun', 'Cukup nama, email, dan kata sandi.'], ['Latihan per kategori', 'Pilih TWK, TIU, atau TKP, lalu tentukan jumlah soalnya.'], ['Ikuti simulasi', 'Kerjakan paket soal dengan batas waktu dan navigasi nomor seperti CAT.'], ['Pelajari hasilnya', 'Buka pembahasan dan ulangi subkategori yang nilainya masih rendah.']];
 
 export default function Landing() {
-  const { user } = useAuth();
+  const { user, signIn } = useAuth();
   const [menu, setMenu] = useState(false);
+  const [demoBusy, setDemoBusy] = useState<string | null>(null);
   const cats = useLoad(() => api.get('/categories'), []);
   const status = useLoad(() => api.get('/auth/status'), []);
   const home = user?.role === 'super_admin' ? '/admin' : '/belajar';
   useEffect(() => { document.title = 'Jlallah - Latihan dan simulasi CAT CPNS'; }, []);
+  const quickLogin = async (email: string, password: string) => {
+    setDemoBusy(email);
+    try {
+      signIn(await api.post('/auth/login', { email, password }));
+    } finally {
+      setDemoBusy(null);
+    }
+  };
+  const demos: any[] = !user && status.data?.demoMode ? (status.data.demoAccounts || []) : [];
   return (
     <div>
       {status.data?.needsSetup && <div className="bg-oranye px-4 py-3 text-center font-semibold text-navy-3">Aplikasi belum punya Super Admin. <Link to="/setup" className="underline underline-offset-2">Buat akun Super Admin sekarang</Link></div>}
+      {demos.length > 0 && (
+        <div className="border-b border-navy-2 bg-navy-3 px-4 py-2.5 text-sm text-white">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 md:px-4">
+            <span className="font-semibold text-white/90">Uji coba cepat:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {demos.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  disabled={demoBusy !== null}
+                  onClick={() => void quickLogin(acc.email, acc.password)}
+                  className={cx('rounded border px-3 py-1 text-xs font-semibold transition-colors', acc.role === 'super_admin' ? 'border-oranye bg-oranye text-navy-3 hover:bg-oranye-2' : 'border-white/30 bg-white/10 text-white hover:bg-white/20')}
+                >
+                  {demoBusy === acc.email ? 'Masuk...' : `Masuk ${acc.label}`}
+                </button>
+              ))}
+              <Link to="/masuk" className="ml-1 text-xs text-white/80 underline underline-offset-2 hover:text-white">Lihat email & sandi</Link>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="bg-navy text-white">
         <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 md:px-8">
           <Link to="/" aria-label="Jlallah, beranda"><Logo light /></Link>

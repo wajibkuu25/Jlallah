@@ -9,7 +9,7 @@ import { dbKind, sql } from './db';
 import { ApiError, audit, h, idParam, notFound, str } from './lib/http';
 import { initAuth, readState, sha256 } from './lib/auth';
 import { sweepExpired } from './lib/engine';
-import { connectWithCode, processQueue, scheduledBackup } from './lib/drive';
+import { connectWithCode, fetchDriveFile, processQueue, scheduledBackup } from './lib/drive';
 import { authRouter } from './routes/auth';
 import { adminRouter } from './routes/admin';
 import { learnRouter } from './routes/learn';
@@ -53,11 +53,26 @@ export async function createApp() {
 
   api.get('/health', h(async () => { await sql('SELECT 1'); return { ok: true, database: dbKind }; }));
   api.get('/media/:id', h(async (req, res) => {
-    const [m] = await sql('SELECT mime, data FROM question_media WHERE id=$1', [idParam(req)]);
+    const id = idParam(req);
+    const [m] = await sql('SELECT mime, data FROM question_media WHERE id=$1', [id]);
     if (!m) throw notFound('Gambar tidak ditemukan.');
-    res.setHeader('Content-Type', m.mime);
+    let buf = m.data ? Buffer.from(m.data) : Buffer.alloc(0);
+    let mime = m.mime;
+    if (!buf.length) {
+      const [g] = await sql(`SELECT drive_file_id FROM google_drive_files WHERE media_id=$1 AND drive_file_id IS NOT NULL LIMIT 1`, [id]);
+      if (g?.drive_file_id) {
+        const fetched = await fetchDriveFile(g.drive_file_id).catch(() => null);
+        if (fetched) {
+          buf = fetched.data;
+          mime = fetched.mime || mime;
+          await sql('UPDATE question_media SET data=$2, size=$3, updated_at=now() WHERE id=$1', [id, buf, buf.length]).catch(() => {});
+        }
+      }
+    }
+    if (!buf.length) throw notFound('Gambar tidak ditemukan.');
+    res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-    res.end(Buffer.from(m.data));
+    res.end(buf);
   }));
   api.get('/drive/callback', h(async (req, res) => {
     const page = (ok: boolean, m: string) => res.status(ok ? 200 : 400).type('html').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Google Drive</title><body style="font-family:system-ui;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#12284c"><h1 style="font-size:1.4rem">${ok ? 'Google Drive terhubung' : 'Google Drive belum terhubung'}</h1><p>${m.replace(/[<>&"]/g, '')}</p>`);

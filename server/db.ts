@@ -30,6 +30,7 @@ async function openPostgres(url: string) {
   const pool = new pg.Pool({
     connectionString: u.toString(),
     max: 10,
+    connectionTimeoutMillis: 10_000,
     ssl: noSsl ? undefined : config.databaseCa ? { ca: config.databaseCa } : { rejectUnauthorized: false },
   });
   pool.on('error', (e) => console.error('[db] koneksi menganggur terputus:', e.message));
@@ -56,8 +57,21 @@ async function openPostgres(url: string) {
 
 async function openLocal() {
   const mem = config.localDbDir === 'memory';
-  if (!mem) fs.mkdirSync(path.dirname(path.resolve(config.localDbDir)), { recursive: true });
-  const db = await PGlite.create(mem ? undefined : path.resolve(config.localDbDir));
+  const dir = mem ? undefined : path.resolve(config.localDbDir);
+  if (dir) {
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    // Hapus postmaster.pid sisa proses sebelumnya yang terhenti paksa agar PGlite tidak macet saat start ulang.
+    fs.rmSync(path.join(dir, 'postmaster.pid'), { force: true });
+  }
+  let db: PGlite;
+  try {
+    db = await PGlite.create(dir);
+  } catch (e: any) {
+    if (!dir) throw e;
+    console.warn('[db] Database lokal rusak setelah henti paksa, membuat ulang:', e?.message || e);
+    fs.rmSync(dir, { recursive: true, force: true });
+    db = await PGlite.create(dir);
+  }
   dbKind = 'lokal';
   q = async (t, p) => (await db.query(t, p)).rows as any;
   execRaw = async (t) => void (await db.exec(t));
@@ -67,7 +81,12 @@ async function openLocal() {
 
 export async function initDb() {
   if (config.databaseUrl) await openPostgres(config.databaseUrl);
-  else await openLocal();
+  else {
+    if (config.databaseUrlIgnored) {
+      console.warn('[db] DATABASE_URL bukan alamat PostgreSQL (postgres://). Menggunakan database lokal sementara; sinkronisasi Google Spreadsheet tetap diatur melalui Apps Script.');
+    }
+    await openLocal();
+  }
   await execRaw(`CREATE TABLE IF NOT EXISTS schema_migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
   await execRaw(`ALTER TABLE schema_migrations ENABLE ROW LEVEL SECURITY`);
   const done = new Set((await sql<{ id: string }>('SELECT id FROM schema_migrations')).map((r) => r.id));

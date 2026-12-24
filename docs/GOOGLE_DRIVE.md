@@ -21,6 +21,19 @@ Service account memerlukan **shared drive** karena tidak punya kuota penyimpanan
 2. Tambahkan email service account sebagai **Content manager** di shared drive.
 3. Isi `GOOGLE_SERVICE_ACCOUNT_JSON` dengan seluruh isi JSON dan `GOOGLE_DRIVE_ROOT_FOLDER_ID` dengan ID shared drive atau folder di dalamnya.
 
+## Cara 3: Google Apps Script Web App (Spreadsheet + Google Drive tanpa OAuth)
+
+Cocok bila ingin langsung menyimpan seluruh tabel data ke **Google Spreadsheet** (`Jlallah_Database`) dan semua gambar soal, **gambar pilihan jawaban** (`Jlallah/Gambar_Jawaban/...`), gambar pembahasan, dokumen, template, serta backup database ke satu folder Google Drive pribadi tanpa OAuth.
+
+1. Buka proyek Apps Script Anda di Google Drive.
+2. Salin seluruh isi `google-apps-script/Code.gs` (bisa dilihat dan disalin langsung dari menu **Admin > Google Drive**).
+3. Opsional: di **Project Settings > Script Properties**, tambahkan `SCRIPT_TOKEN` dengan kode rahasia acak.
+4. Klik **Deploy > Manage deployments / New deployment > Web app**:
+   - **Execute as**: `Me`
+   - **Who has access**: `Anyone`
+5. Di panel admin Jlallah, buka **Admin > Google Drive**, masukkan URL Web App berakhiran `/exec` (dan `SCRIPT_TOKEN` bila dipakai), lalu tekan **Simpan & Hubungkan**.
+6. Jlallah akan otomatis membuat Spreadsheet `Jlallah_Database` di dalam folder Drive tujuan dan menyinkronkan seluruh data (serta mengunggah gambar soal & gambar jawaban ke folder Drive). Gunakan **Sinkronkan Spreadsheet**, **Sinkronkan Drive**, **Backup sekarang**, atau **Pulihkan dari Drive** kapan saja.
+
 ## Keamanan dan perilaku
 
 - Token disimpan terenkripsi (AES-256-GCM) dan tidak pernah dikirim ke browser atau ikut backup.

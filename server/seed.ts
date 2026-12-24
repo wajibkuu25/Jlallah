@@ -1,6 +1,7 @@
 import { config } from './config';
 import { getSetting, setSetting, sql, tx } from './db';
 import { createUser, hasAdmin } from './lib/auth';
+import { grantPremium } from './lib/plans';
 import { LABELS, loadCategories, saveMedia, saveQuestion } from './lib/questions';
 import { seedImages } from './seed-images';
 
@@ -54,6 +55,30 @@ export async function seed() {
     if (config.superAdmin.password.length < 8) throw new Error('SUPER_ADMIN_PASSWORD minimal 8 karakter.');
     await createUser(config.superAdmin.name, config.superAdmin.email, config.superAdmin.password, 'super_admin');
     console.log(`[seed] Super Admin dibuat: ${config.superAdmin.email}`);
+  }
+  if (config.demoMode) {
+    let adminId: string | null = null;
+    for (const acc of config.demoAccounts) {
+      const [existing] = await sql<{ id: string }>('SELECT id FROM users WHERE email = $1', [acc.email]);
+      let uid = existing?.id;
+      if (!uid) {
+        if (acc.role === 'super_admin' && (await hasAdmin())) {
+          const [adm] = await sql<{ id: string }>(`SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE r.code='super_admin' LIMIT 1`);
+          adminId = adm?.id ?? null;
+          continue;
+        }
+        const created = await createUser(acc.name, acc.email, acc.password, acc.role);
+        uid = created.id;
+        console.log(`[seed] Akun uji coba (${acc.label}) dibuat: ${acc.email}`);
+      }
+      if (acc.role === 'super_admin') adminId = uid;
+      if (acc.plan === 'premium' && uid) {
+        const [activeSub] = await sql(`SELECT 1 FROM subscriptions WHERE user_id = $1 AND stopped_at IS NULL AND ends_at > now() LIMIT 1`, [uid]);
+        if (!activeSub) {
+          await tx(async (q) => { await grantPremium(q, uid, 30, adminId ?? uid); });
+        }
+      }
+    }
   }
   if (await getSetting('seeded', false)) return;
   const [any] = await sql('SELECT 1 FROM categories LIMIT 1');
