@@ -3,7 +3,10 @@ import compression from 'compression';
 import path from 'node:path';
 import { config } from './server/config';
 
-const siteDir = path.resolve(process.cwd(), 'jlallah-github');
+const rootDir = process.cwd();
+const assetsDir = path.join(rootDir, 'assets');
+const indexHtml = path.join(rootDir, 'index.html');
+const faviconSvg = path.join(rootDir, 'favicon.svg');
 
 async function main() {
   const app = express();
@@ -15,16 +18,18 @@ async function main() {
   });
 
   app.use(
-    '/Jlallah',
-    express.static(siteDir, {
+    '/Jlallah/assets',
+    express.static(assetsDir, {
       index: false,
-      setHeaders: (res, p) => {
-        if (p.includes(`${path.sep}assets${path.sep}`)) {
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        }
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       },
     }),
   );
+
+  app.get('/Jlallah/favicon.svg', (_req, res) => {
+    res.sendFile(faviconSvg);
+  });
 
   app.get('/', (_req, res) => {
     res.redirect(302, '/Jlallah/');
@@ -39,7 +44,7 @@ async function main() {
 
   app.get(['/Jlallah/', '/Jlallah/*'], (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(siteDir, 'index.html'));
+    res.sendFile(indexHtml);
   });
 
   app.get('*', (_req, res) => {
