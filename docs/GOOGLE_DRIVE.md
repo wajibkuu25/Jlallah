@@ -29,7 +29,7 @@ Menyimpan seluruh tabel data aplikasi ke **Google Spreadsheet** (`Jlallah_Databa
 2. Hapus seluruh isi `Code.gs` / `Kode.gs` lama, salin seluruh isi `google-apps-script/Code.gs` terbaru dari repo ini, lalu klik **Simpan**. (`SHEET_ID` dan `FOLDER_ID` sudah terisi di bagian atas berkas.)
 3. Di menu pilihan fungsi (sebelah tombol **Jalankan / Run**), pilih **`pasang`**, lalu klik **Jalankan** sekali untuk membuat semua tab Google Sheet, folder Drive, dan paket soal awal.
 4. *(Opsional keamanan)* Pilih fungsi **`kunciAkses`** lalu klik **Jalankan** agar Spreadsheet dan Folder Drive hanya bisa dibuka oleh akun Anda.
-5. Klik **Deploy > Manage deployments** > pilih deployment Web App aktif (`AKfycbzTGCf4QT7fzHxTqVdn6DofXGx8PDKRcFhUtPZcR7uKy7vfah2kMIyn_EZJjS1tdVk6`) > klik ikon pensil (**Edit**) > pilih **Version: New version** > klik **Deploy**:
+5. Klik **Deploy > Manage deployments** > pilih deployment Web App aktif (`AKfycbyhIni9ulv3FggGFQ4S5pCY01m7b2tKpGZW4REtcl_HiN-mworK1Dd1RSniV6WgblUV`) > klik ikon pensil (**Edit**) > pilih **Version: New version** > klik **Deploy**:
    - **Execute as**: `Me`
    - **Who has access**: `Anyone`
 6. Kembali ke halaman web Jlallah lalu klik **Periksa lagi**. Setelah ketiga langkah hijau, buat akun **Super Admin** pertama di halaman `/setup`.

@@ -13,7 +13,7 @@ const APPS_SCRIPT_TOKEN_KEY = 'drive.apps_script_token';
 const APPS_SCRIPT_META_KEY = 'drive.apps_script_meta';
 let cached: { token: string; until: number } | null = null;
 
-export const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzTGCf4QT7fzHxTqVdn6DofXGx8PDKRcFhUtPZcR7uKy7vfah2kMIyn_EZJjS1tdVk6/exec';
+export const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyhIni9ulv3FggGFQ4S5pCY01m7b2tKpGZW4REtcl_HiN-mworK1Dd1RSniV6WgblUV/exec';
 
 export function validateAppsScriptUrl(raw: string): string {
   let u: URL;
