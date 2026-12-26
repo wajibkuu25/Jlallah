@@ -23,16 +23,16 @@ Service account memerlukan **shared drive** karena tidak punya kuota penyimpanan
 
 ## Cara 3: Google Apps Script Web App (Spreadsheet + Google Drive tanpa OAuth)
 
-Cocok bila ingin langsung menyimpan seluruh tabel data ke **Google Spreadsheet** (`Jlallah_Database`) dan semua gambar soal, **gambar pilihan jawaban** (`Jlallah/Gambar_Jawaban/...`), gambar pembahasan, dokumen, template, serta backup database ke satu folder Google Drive pribadi tanpa OAuth.
+Menyimpan seluruh tabel data aplikasi ke **Google Spreadsheet** (`Jlallah_Database`) dan semua gambar soal, gambar pilihan jawaban, gambar pembahasan, bukti transfer, serta backup ke folder Google Drive pribadi tanpa OAuth.
 
 1. Buka proyek Apps Script Anda di Google Drive.
-2. Salin seluruh isi `google-apps-script/Code.gs` (bisa dilihat dan disalin langsung dari menu **Admin > Google Drive**).
-3. Opsional: di **Project Settings > Script Properties**, tambahkan `SCRIPT_TOKEN` dengan kode rahasia acak.
-4. Klik **Deploy > Manage deployments / New deployment > Web app**:
+2. Hapus seluruh isi `Code.gs` / `Kode.gs` lama, salin seluruh isi `google-apps-script/Code.gs` terbaru dari repo ini, lalu klik **Simpan**. (`SHEET_ID` dan `FOLDER_ID` sudah terisi di bagian atas berkas.)
+3. Di menu pilihan fungsi (sebelah tombol **Jalankan / Run**), pilih **`pasang`**, lalu klik **Jalankan** sekali untuk membuat semua tab Google Sheet, folder Drive, dan paket soal awal.
+4. *(Opsional keamanan)* Pilih fungsi **`kunciAkses`** lalu klik **Jalankan** agar Spreadsheet dan Folder Drive hanya bisa dibuka oleh akun Anda.
+5. Klik **Deploy > Manage deployments** > pilih deployment Web App aktif (`AKfycbzTGCf4QT7fzHxTqVdn6DofXGx8PDKRcFhUtPZcR7uKy7vfah2kMIyn_EZJjS1tdVk6`) > klik ikon pensil (**Edit**) > pilih **Version: New version** > klik **Deploy**:
    - **Execute as**: `Me`
    - **Who has access**: `Anyone`
-5. Di panel admin Jlallah, buka **Admin > Google Drive**, masukkan URL Web App berakhiran `/exec` (dan `SCRIPT_TOKEN` bila dipakai), lalu tekan **Simpan & Hubungkan**.
-6. Jlallah akan otomatis membuat Spreadsheet `Jlallah_Database` di dalam folder Drive tujuan dan menyinkronkan seluruh data (serta mengunggah gambar soal & gambar jawaban ke folder Drive). Gunakan **Sinkronkan Spreadsheet**, **Sinkronkan Drive**, **Backup sekarang**, atau **Pulihkan dari Drive** kapan saja.
+6. Kembali ke halaman web Jlallah lalu klik **Periksa lagi**. Setelah ketiga langkah hijau, buat akun **Super Admin** pertama di halaman `/setup`.
 
 ## Keamanan dan perilaku
 

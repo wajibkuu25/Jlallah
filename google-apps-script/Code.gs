@@ -1,25 +1,44 @@
 /**
- * Google Apps Script Web App untuk jembatan penyimpanan Jlallah:
- * - Semua data terstruktur disimpan ke Google Spreadsheet ("Jlallah_Database")
- *   di dalam folder Google Drive Anda.
- * - Semua gambar soal, gambar pilihan jawaban, gambar pembahasan, dokumen import,
- *   template, dan backup .json.gz disimpan ke subfolder Google Drive Anda.
+ * Jlallah - Mesin Google Apps Script (Google Sheets + Google Drive)
  *
- * Cara pasang:
- * 1. Buka proyek Apps Script Anda:
- *    https://script.google.com/d/1XTSaM04xlbfnWWc4OgIKfBjKTSgvQNmCi1-DB85zfNOkpd8eEzGPZEQW/edit
- * 2. Ganti seluruh isi Code.gs dengan kode ini, lalu Simpan.
- * 3. (Opsional, disarankan) Buka Project Settings > Script Properties,
- *    tambahkan key SCRIPT_TOKEN dengan kode rahasia acak yang sama
- *    dengan kolom Token di Admin > Google Drive & Spreadsheet.
- * 4. Klik Deploy > Manage deployments (atau New deployment > Web app):
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 5. Salin Web app URL (.../exec) lalu klik "Simpan & Hubungkan" di Jlallah.
+ * Cara pasang (cukup 3 langkah):
+ * 1. Hapus semua isi Code.gs / Kode.gs lama di editor Apps Script, tempel seluruh kode ini, lalu klik Simpan.
+ * 2. Di dropdown pilih fungsi (sebelah tombol Jalankan/Run), pilih "pasang", lalu klik Jalankan (Run) 1 kali.
+ *    (Opsional keamanan: pilih "kunciAkses" lalu klik Jalankan agar Sheet & Folder hanya bisa dibuka akun Anda).
+ * 3. Klik Terapkan (Deploy) > Kelola deployment (Manage deployments) > pilih deployment Web App
+ *    (AKfycbzTGCf4QT7fzHxTqVdn6DofXGx8PDKRcFhUtPZcR7uKy7vfah2kMIyn_EZJjS1tdVk6) >
+ *    ikon pensil (Edit) > Versi: Versi baru (New version) > Terapkan (Deploy).
+ *    Pastikan: Execute as = Me, Who has access = Anyone.
  */
 
-var DEFAULT_ROOT_FOLDER_ID = '1SEvv78wTlWxXRBkOXR9Ed3Y9wD4nZcDW';
-var DEFAULT_SPREADSHEET_NAME = 'Jlallah_Database';
+var SHEET_ID = '1lOe4CYbOgabBWAlmesct4sCkr_OTsK7sEKHHlHFcKqM';
+var FOLDER_ID = '1SEvv78wTlWxXRBkOXR9Ed3Y9wD4nZcDW';
+var SETUP_KEY = ''; // Opsional: isi jika ingin melindungi halaman /setup dengan kode rahasia.
+
+var TABS = {
+  PENGATURAN: 'Pengaturan',
+  KATEGORI: 'Kategori',
+  SUBKATEGORI: 'Subkategori',
+  SOAL: 'Soal',
+  UJIAN: 'Ujian',
+  PENGGUNA: 'Pengguna',
+  PERMINTAAN: 'Permintaan_Langganan',
+  PENGERJAAN: 'Pengerjaan',
+  AKTIVITAS: 'Aktivitas',
+};
+
+var HEADERS = {};
+HEADERS[TABS.PENGATURAN] = ['kunci', 'nilai', 'diubah'];
+HEADERS[TABS.KATEGORI] = ['id', 'code', 'name', 'description', 'scoring_type', 'sort_order'];
+HEADERS[TABS.SUBKATEGORI] = ['id', 'category_id', 'name', 'sort_order'];
+HEADERS[TABS.SOAL] = ['id', 'sidik', 'code', 'category_id', 'subcategory_id', 'type', 'body', 'options_json', 'answer', 'explanation', 'question_media_json', 'explanation_media_json', 'difficulty', 'status', 'created_at', 'updated_at'];
+HEADERS[TABS.UJIAN] = ['id', 'title', 'description', 'duration_minutes', 'status', 'pick_mode', 'shuffle_questions', 'shuffle_options', 'allow_resume', 'max_attempts', 'review_mode', 'opens_at', 'closes_at', 'sections_json', 'manual_ids_json', 'created_at'];
+HEADERS[TABS.PENGGUNA] = ['id', 'name', 'email', 'password_hash', 'salt', 'role', 'is_active', 'plan', 'premium_until', 'reset_at', 'last_login_at', 'created_at'];
+HEADERS[TABS.PERMINTAAN] = ['id', 'user_id', 'name', 'email', 'package_name', 'days', 'price', 'sender_name', 'proof_id', 'status', 'note', 'reviewed_at', 'created_at'];
+HEADERS[TABS.PENGERJAAN] = ['id', 'user_id', 'exam_id', 'mode', 'title', 'status', 'finish_reason', 'started_at', 'finished_at', 'expires_at', 'duration_minutes', 'duration_ms', 'total_score', 'max_score', 'passed', 'correct', 'wrong', 'empty', 'total_questions', 'payload_json'];
+HEADERS[TABS.AKTIVITAS] = ['id', 'user_id', 'name', 'action', 'detail_json', 'created_at'];
+
+// ---- Utilitas dasar ----
 
 function jsonOut(obj) {
   return ContentService
@@ -27,267 +46,1751 @@ function jsonOut(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function getRootFolder(folderId) {
-  var id = String(folderId || DEFAULT_ROOT_FOLDER_ID).trim();
-  return DriveApp.getFolderById(id);
+function nowIso() {
+  return new Date().toISOString();
 }
 
-function checkToken(bodyToken) {
-  var expected = PropertiesService.getScriptProperties().getProperty('SCRIPT_TOKEN');
-  if (!expected) return true;
-  return String(bodyToken || '') === expected;
+function wibDayKey(iso) {
+  var d = iso ? new Date(iso) : new Date();
+  var wib = new Date(d.getTime() + 7 * 3600000);
+  return wib.toISOString().slice(0, 10);
 }
 
-function ensureFolderPath(rootFolderId, pathStr) {
-  var folder = getRootFolder(rootFolderId);
-  var parts = String(pathStr || '').split('/').filter(function (p) { return p && p.trim(); });
-  for (var i = 0; i < parts.length; i++) {
-    var name = parts[i].trim();
-    var iter = folder.getFoldersByName(name);
-    folder = iter.hasNext() ? iter.next() : folder.createFolder(name);
+function uid(prefix) {
+  return (prefix || 'id') + '_' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+}
+
+function safeJson(str, fallback) {
+  if (!str) return fallback;
+  try { return JSON.parse(String(str)); } catch (e) { return fallback; }
+}
+
+function toHex(bytes) {
+  var out = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i];
+    if (b < 0) b += 256;
+    var h = b.toString(16);
+    out += h.length === 1 ? '0' + h : h;
   }
-  return folder;
+  return out;
 }
 
-function findFolderPath(rootFolderId, pathStr) {
-  var folder = getRootFolder(rootFolderId);
-  var parts = String(pathStr || '').split('/').filter(function (p) { return p && p.trim(); });
-  for (var i = 0; i < parts.length; i++) {
-    var name = parts[i].trim();
-    var iter = folder.getFoldersByName(name);
-    if (!iter.hasNext()) return null;
-    folder = iter.next();
-  }
-  return folder;
+function sha256(str) {
+  return toHex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str), Utilities.Charset.UTF_8));
 }
 
-/** Mengambil atau membuat Google Spreadsheet "Jlallah_Database" di dalam folder Drive tujuan. */
-function ensureSpreadsheet(rootFolderId, preferredName, preferredId) {
-  if (preferredId && String(preferredId).trim()) {
-    try {
-      return SpreadsheetApp.openById(String(preferredId).trim());
-    } catch (e) {
-      // Lanjut cari/buat di folder tujuan bila ID tidak dapat dibuka
-    }
+function hmac256(str, secret) {
+  return toHex(Utilities.computeHmacSha256Signature(String(str), String(secret)));
+}
+
+function getSecret() {
+  var props = PropertiesService.getScriptProperties();
+  var sec = props.getProperty('JLALLAH_SECRET');
+  if (!sec) {
+    sec = Utilities.getUuid() + Utilities.getUuid();
+    props.setProperty('JLALLAH_SECRET', sec);
   }
-  var folder = getRootFolder(rootFolderId);
-  var sheetName = String(preferredName || DEFAULT_SPREADSHEET_NAME).trim();
-  var iter = folder.getFilesByName(sheetName);
+  return sec;
+}
+
+function signToken(userId, role) {
+  var payload = Utilities.base64EncodeWebSafe(JSON.stringify({
+    uid: userId,
+    role: role,
+    exp: Date.now() + 30 * 86400000,
+  }));
+  var sig = hmac256(payload, getSecret());
+  return payload + '.' + sig;
+}
+
+function verifyToken(token) {
+  if (!token || String(token).indexOf('.') === -1) return null;
+  var parts = String(token).split('.');
+  if (parts.length !== 2) return null;
+  var expected = hmac256(parts[0], getSecret());
+  if (parts[1] !== expected) return null;
+  try {
+    var raw = Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString();
+    var data = JSON.parse(raw);
+    if (!data || !data.uid || (data.exp && Date.now() > data.exp)) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+function hashStoredPassword(salt, clientPasswordHash) {
+  return sha256(salt + ':' + String(clientPasswordHash || ''));
+}
+
+function getSS() {
+  if (SHEET_ID && String(SHEET_ID).trim()) {
+    return SpreadsheetApp.openById(String(SHEET_ID).trim());
+  }
+  var folder = getRootFolder();
+  var iter = folder.getFilesByName('Jlallah_Database');
   while (iter.hasNext()) {
     var f = iter.next();
     if (f.getMimeType() === MimeType.GOOGLE_SHEETS && !f.isTrashed()) {
       return SpreadsheetApp.openById(f.getId());
     }
   }
-  var ss = SpreadsheetApp.create(sheetName);
-  var file = DriveApp.getFileById(ss.getId());
-  file.moveTo(folder);
-  return ss;
+  throw new Error('SHEET_ID belum diisi dan Jlallah_Database tidak ditemukan.');
 }
 
-function stringifyCell(v) {
+function getRootFolder() {
+  return DriveApp.getFolderById(String(FOLDER_ID).trim());
+}
+
+function ensureSubfolder(parent, name) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function sanitizeCell(v) {
   if (v === null || v === undefined) return '';
-  if (typeof v === 'object') {
-    var s = JSON.stringify(v);
-    return s.length > 45000 ? s.slice(0, 45000) + '...' : s;
-  }
-  var str = String(v);
-  // Cegah formula injection di sel Spreadsheet
-  if (/^[=+\-@]/.test(str)) str = "'" + str;
-  return str.length > 45000 ? str.slice(0, 45000) + '...' : str;
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  var s = String(v);
+  if (/^[=+\-@]/.test(s)) return "'" + s;
+  return s;
 }
 
-function writeSheetTable(ss, tabName, headers, rows) {
-  var safeName = String(tabName || 'data').slice(0, 95);
-  var sheet = ss.getSheetByName(safeName);
-  if (!sheet) {
-    sheet = ss.insertSheet(safeName);
-  }
-  sheet.clearContents();
-
-  var cols = Array.isArray(headers) ? headers : [];
-  if (!cols.length && Array.isArray(rows) && rows.length && typeof rows[0] === 'object') {
-    cols = Object.keys(rows[0]);
-  }
-  if (!cols.length) {
-    sheet.getRange(1, 1, 1, 1).setValues([['kosong']]);
-    return 0;
-  }
-
-  var matrix = [cols];
-  var list = Array.isArray(rows) ? rows : [];
-  for (var i = 0; i < list.length; i++) {
-    var row = list[i];
-    var line = [];
-    for (var c = 0; c < cols.length; c++) {
-      line.push(stringifyCell(row ? row[cols[c]] : ''));
+function getSheet(ss, name) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    var hdr = HEADERS[name] || [];
+    if (hdr.length) {
+      sh.getRange(1, 1, 1, hdr.length).setValues([hdr]);
+      sh.setFrozenRows(1);
     }
-    matrix.push(line);
   }
-  sheet.getRange(1, 1, matrix.length, cols.length).setValues(matrix);
-  sheet.setFrozenRows(1);
-  return list.length;
+  return sh;
 }
+
+function readAll(ss, name) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) return [];
+  var lastRow = sh.getLastRow();
+  var lastCol = sh.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) return [];
+  var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  var hdr = vals[0].map(function (h) { return String(h || '').trim(); });
+  var out = [];
+  for (var i = 1; i < vals.length; i++) {
+    var row = vals[i];
+    var empty = true;
+    var obj = { _row: i + 1 };
+    for (var c = 0; c < hdr.length; c++) {
+      var val = row[c];
+      if (val !== '' && val !== null && val !== undefined) empty = false;
+      if (val instanceof Date) val = val.toISOString();
+      obj[hdr[c]] = val;
+    }
+    if (!empty) out.push(obj);
+  }
+  return out;
+}
+
+function appendObj(ss, name, obj) {
+  var sh = getSheet(ss, name);
+  var hdr = HEADERS[name];
+  var row = hdr.map(function (k) { return sanitizeCell(obj[k]); });
+  sh.appendRow(row);
+}
+
+function updateRow(ss, name, rowNum, obj) {
+  var sh = getSheet(ss, name);
+  var hdr = HEADERS[name];
+  var row = hdr.map(function (k) { return sanitizeCell(obj[k]); });
+  sh.getRange(rowNum, 1, 1, hdr.length).setValues([row]);
+}
+
+function deleteRows(ss, name, rowNums) {
+  var sh = ss.getSheetByName(name);
+  if (!sh || !rowNums.length) return;
+  rowNums.sort(function (a, b) { return b - a; });
+  for (var i = 0; i < rowNums.length; i++) {
+    sh.deleteRow(rowNums[i]);
+  }
+}
+
+function asBool(v) {
+  if (typeof v === 'boolean') return v;
+  var s = String(v || '').toUpperCase().trim();
+  return s === 'TRUE' || s === '1' || s === 'YA';
+}
+
+function asNum(v, fallback) {
+  if (v === '' || v === null || v === undefined) return fallback;
+  var n = Number(v);
+  return isNaN(n) ? fallback : n;
+}
+
+function getSetting(ss, key, fallback) {
+  var rows = readAll(ss, TABS.PENGATURAN);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].kunci) === key) {
+      return safeJson(rows[i].nilai, fallback);
+    }
+  }
+  return fallback;
+}
+
+function setSetting(ss, key, value) {
+  var rows = readAll(ss, TABS.PENGATURAN);
+  var str = JSON.stringify(value);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].kunci) === key) {
+      updateRow(ss, TABS.PENGATURAN, rows[i]._row, { kunci: key, nilai: str, diubah: nowIso() });
+      return;
+    }
+  }
+  appendObj(ss, TABS.PENGATURAN, { kunci: key, nilai: str, diubah: nowIso() });
+}
+
+function addAudit(ss, user, action, detail) {
+  appendObj(ss, TABS.AKTIVITAS, {
+    id: uid('aud'),
+    user_id: user ? user.id : '',
+    name: user ? user.name : 'Sistem',
+    action: action,
+    detail_json: JSON.stringify(detail || {}),
+    created_at: nowIso(),
+  });
+}
+
+function isInstalled() {
+  try {
+    var ss = getSS();
+    var required = [TABS.PENGATURAN, TABS.KATEGORI, TABS.SOAL, TABS.PENGGUNA, TABS.PENGERJAAN];
+    for (var i = 0; i < required.length; i++) {
+      if (!ss.getSheetByName(required[i])) return false;
+    }
+    return !!getSetting(ss, 'terpasang', false);
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---- Fungsi instalasi & keamanan (dijalankan manual dari editor Apps Script) ----
+
+function defaultLearningConfig() {
+  return {
+    plans: {
+      free: {
+        code: 'free', name: 'FREE', is_active: true,
+        session_questions: 7, wrong_limit: 9, wrong_period: 'hari',
+        study_minutes: 45, study_period: 'hari',
+        feature_practice: true, feature_exam: false, feature_review: true,
+      },
+      premium: {
+        code: 'premium', name: 'PREMIUM', is_active: true,
+        session_questions: 100, wrong_limit: 0, wrong_period: 'sesi',
+        study_minutes: null, study_period: 'hari',
+        feature_practice: true, feature_exam: true, feature_review: true,
+      },
+    },
+    packages: [
+      { id: 'pkg-30', name: 'PREMIUM 30 Hari', days: 30, price: 49000 },
+      { id: 'pkg-90', name: 'PREMIUM 90 Hari', days: 90, price: 119000 },
+    ],
+    payment_info: 'Isi nomor rekening tujuan pembayaran melalui Admin > Learning Configuration.',
+  };
+}
+
+function pasang() {
+  var ss = getSS();
+  var tabKeys = Object.keys(TABS);
+  for (var i = 0; i < tabKeys.length; i++) {
+    getSheet(ss, TABS[tabKeys[i]]);
+  }
+
+  // Pastikan folder media & backup tersedia di Google Drive
+  var root = getRootFolder();
+  var sub = ensureSubfolder(root, 'Jlallah');
+  ensureSubfolder(sub, 'Gambar_Soal');
+  ensureSubfolder(sub, 'Gambar_Jawaban');
+  ensureSubfolder(sub, 'Gambar_Pembahasan');
+  ensureSubfolder(sub, 'Bukti_Transfer');
+  ensureSubfolder(sub, 'Backup');
+
+  // Seed kategori & subkategori awal bila masih kosong
+  if (readAll(ss, TABS.KATEGORI).length === 0) {
+    var cats = [
+      { id: 'cat-twk', code: 'TWK', name: 'Tes Wawasan Kebangsaan', description: 'Nasionalisme, integritas, bela negara, pilar negara, dan bahasa Indonesia.', scoring_type: 'benar_salah', sort_order: 1 },
+      { id: 'cat-tiu', code: 'TIU', name: 'Tes Intelegensi Umum', description: 'Kemampuan verbal, numerik, dan penalaran logis.', scoring_type: 'benar_salah', sort_order: 2 },
+      { id: 'cat-tkp', code: 'TKP', name: 'Tes Karakteristik Pribadi', description: 'Pelayanan publik, jejaring kerja, sosial budaya, TIK, dan profesionalisme.', scoring_type: 'bobot', sort_order: 3 },
+    ];
+    for (var c = 0; c < cats.length; c++) appendObj(ss, TABS.KATEGORI, cats[c]);
+
+    var subs = [
+      { id: 'sub-twk-1', category_id: 'cat-twk', name: 'Pilar Negara', sort_order: 1 },
+      { id: 'sub-twk-2', category_id: 'cat-twk', name: 'Bahasa Indonesia', sort_order: 2 },
+      { id: 'sub-twk-3', category_id: 'cat-twk', name: 'Nasionalisme & Bela Negara', sort_order: 3 },
+      { id: 'sub-tiu-1', category_id: 'cat-tiu', name: 'Deret & Numerik', sort_order: 1 },
+      { id: 'sub-tiu-2', category_id: 'cat-tiu', name: 'Analogi & Silogisme', sort_order: 2 },
+      { id: 'sub-tkp-1', category_id: 'cat-tkp', name: 'Pelayanan Publik', sort_order: 1 },
+      { id: 'sub-tkp-2', category_id: 'cat-tkp', name: 'Profesionalisme', sort_order: 2 },
+    ];
+    for (var s = 0; s < subs.length; s++) appendObj(ss, TABS.SUBKATEGORI, subs[s]);
+  }
+
+  // Seed soal contoh awal bila masih kosong
+  if (readAll(ss, TABS.SOAL).length === 0) {
+    var now = nowIso();
+    var seedQ = [
+      ['TWK-001', 'cat-twk', 'sub-twk-1', 'Pasal dalam UUD 1945 yang mengatur bahwa negara berdasar atas Ketuhanan Yang Maha Esa adalah ...', ['Pasal 28 ayat (1)', 'Pasal 29 ayat (1)', 'Pasal 30 ayat (1)', 'Pasal 31 ayat (1)', 'Pasal 33 ayat (1)'], 'B', null, 'Pasal 29 ayat (1) UUD 1945 menegaskan bahwa Negara berdasar atas Ketuhanan Yang Maha Esa.'],
+      ['TWK-002', 'cat-twk', 'sub-twk-3', 'Hari Kebangkitan Nasional diperingati setiap tanggal ...', ['1 Juni', '20 Mei', '28 Oktober', '10 November', '17 Agustus'], 'B', null, 'Berdirinya Boedi Oetomo pada 20 Mei 1908 diperingati sebagai Hari Kebangkitan Nasional.'],
+      ['TWK-003', 'cat-twk', 'sub-twk-2', 'Penulisan kata baku sesuai KBBI di bawah ini adalah ...', ['praktek', 'analisa', 'apotik', 'praktik', 'resiko'], 'D', null, 'Bentuk baku menurut KBBI adalah praktik, analisis, apotek, dan risiko.'],
+      ['TWK-004', 'cat-twk', 'sub-twk-1', 'Semboyan Bhinneka Tunggal Ika berasal dari kitab ...', ['Negarakertagama', 'Sutasoma', 'Pararaton', 'Arjunawiwaha', 'Bharatayuddha'], 'B', null, 'Bhinneka Tunggal Ika dikutip dari Kakawin Sutasoma karya Mpu Tantular.'],
+      ['TWK-005', 'cat-twk', 'sub-twk-3', 'Sumpah Pemuda diikrarkan pada Kongres Pemuda II tanggal ...', ['20 Mei 1908', '28 Oktober 1928', '1 Juni 1945', '18 Agustus 1945', '10 November 1945'], 'B', null, 'Kongres Pemuda II menghasilkan ikrar Sumpah Pemuda pada 28 Oktober 1928.'],
+      ['TIU-001', 'cat-tiu', 'sub-tiu-1', '4, 9, 16, 25, 36, ... Bilangan berikutnya adalah ...', ['42', '45', '48', '49', '54'], 'D', null, 'Pola bilangan kuadrat berurutan: 2^2, 3^2, 4^2, 5^2, 6^2, maka selanjutnya 7^2 = 49.'],
+      ['TIU-002', 'cat-tiu', 'sub-tiu-1', '15% dari 240 adalah ...', ['24', '30', '36', '40', '42'], 'C', null, '15/100 x 240 = 0,15 x 240 = 36.'],
+      ['TIU-003', 'cat-tiu', 'sub-tiu-2', 'DOKTER : PASIEN = GURU : ...', ['Sekolah', 'Buku', 'Murid', 'Kelas', 'Ujian'], 'C', null, 'Dokter melayani Pasien, Guru mendidik Murid.'],
+      ['TIU-004', 'cat-tiu', 'sub-tiu-1', 'Jika 3x + 7 = 28, maka nilai 2x - 1 adalah ...', ['11', '13', '14', '15', '17'], 'B', null, '3x = 21 sehingga x = 7, maka 2(7) - 1 = 13.'],
+      ['TIU-005', 'cat-tiu', 'sub-tiu-1', 'Sebuah mobil menempuh 180 km dalam 3 jam. Dengan kecepatan sama, jarak dalam 5 jam adalah ...', ['240 km', '270 km', '300 km', '320 km', '360 km'], 'C', null, 'Kecepatan = 60 km/jam. Dalam 5 jam = 60 x 5 = 300 km.'],
+      ['TKP-001', 'cat-tkp', 'sub-tkp-1', 'Saat jam istirahat, warga lanjut usia datang mengurus dokumen mendesak dari desa jauh. Sikap Anda ...', ['Meminta menunggu tanpa penjelasan.', 'Menyarankan datang besok pagi.', 'Meminta rekan lain menggantikan.', 'Mengarahkan ramah ke loket piket cepat.', 'Membantu melayani kebutuhan mendesaknya dengan sigap dan ramah.'], '', [1, 2, 3, 4, 5], 'Pelayanan publik mengutamakan empati dan solusi sigap bagi kelompok rentan.'],
+      ['TKP-002', 'cat-tkp', 'sub-tkp-2', 'Atasan meminta laporan diselesaikan lebih cepat untuk rapat pimpinan. Tindakan Anda ...', ['Mengeluh karena beban kerja penuh.', 'Mengerjakan seadanya agar cepat.', 'Tetap ikut jadwal lama.', 'Menyusun prioritas kerja agar tepat waktu.', 'Memetakan prioritas, berkoordinasi bila perlu, dan menyelesaikan teliti tepat waktu.'], '', [1, 2, 3, 4, 5], 'Profesionalisme menuntut adaptif terhadap target mendesak tanpa menurunkan kualitas.'],
+      ['TKP-003', 'cat-tkp', 'sub-tkp-1', 'Pemohon marah karena antrean panjang akibat gangguan sistem. Respon terbaik Anda ...', ['Membalas dengan nada tinggi.', 'Mengabaikan keluhannya.', 'Menyuruh lapor ke bagian IT.', 'Meminta maaf dan menyuruh sabar.', 'Mendengarkan tenang, meminta maaf, menjelaskan estimasi perbaikan, dan memberi solusi antrean tertib.'], '', [1, 2, 3, 4, 5], 'Komunikasi empatik dan transparan merupakan standar utama pelayanan publik.'],
+      ['TKP-004', 'cat-tkp', 'sub-tkp-2', 'Anda menemukan kesalahan kecil pada laporan rekan satu tim sebelum dikirim. Sikap Anda ...', ['Membiarkannya saja.', 'Langsung melapor ke atasan.', 'Membicarakannya di belakang.', 'Memberitahu agar ia perbaiki sendiri.', 'Menyampaikan secara sopan dan bersama-sama memperbaikinya sebelum dikirim.'], '', [1, 2, 3, 4, 5], 'Kolaborasi tim diwujudkan lewat koreksi konstruktif dan perbaikan bersama.'],
+      ['TKP-005', 'cat-tkp', 'sub-tkp-1', 'Kenalan meminta berkasnya didahulukan melewati antrean resmi. Sikap Anda ...', ['Mendahulukannya diam-diam.', 'Meminta izin atasan untuk mendahulukan.', 'Menolak dengan kasar.', 'Menolak tanpa penjelasan.', 'Menolak sopan dan tegas lalu mengarahkannya mengikuti antrean sesuai prosedur.'], '', [1, 2, 3, 4, 5], 'Integritas pelayanan publik mewajibkan perlakuan adil dan sesuai prosedur.'],
+    ];
+
+    var labels = ['A', 'B', 'C', 'D', 'E'];
+    for (var qi = 0; qi < seedQ.length; qi++) {
+      var sq = seedQ[qi];
+      var qId = uid('q');
+      var opts = [];
+      for (var oi = 0; oi < sq[4].length; oi++) {
+        var lbl = labels[oi];
+        var w = sq[6] ? sq[6][oi] : (lbl === sq[5] ? 5 : 0);
+        opts.push({ id: qId + '_' + lbl, label: lbl, body: sq[4][oi], mediaId: null, weight: w, isCorrect: sq[6] ? w === 5 : lbl === sq[5] });
+      }
+      appendObj(ss, TABS.SOAL, {
+        id: qId,
+        sidik: sha256(sq[1] + '|' + sq[3].toLowerCase().trim()),
+        code: sq[0],
+        category_id: sq[1],
+        subcategory_id: sq[2],
+        type: 'teks',
+        body: sq[3],
+        options_json: JSON.stringify(opts),
+        answer: sq[5] || 'E',
+        explanation: sq[7],
+        question_media_json: '[]',
+        explanation_media_json: '[]',
+        difficulty: 'sedang',
+        status: 'terbit',
+        created_at: now,
+        updated_at: now,
+      });
+    }
+  }
+
+  // Seed 1 simulasi awal bila kosong
+  if (readAll(ss, TABS.UJIAN).length === 0) {
+    appendObj(ss, TABS.UJIAN, {
+      id: 'exam-skd-awal',
+      title: 'Simulasi Mini SKD CPNS',
+      description: 'Simulasi latihan TWK, TIU, dan TKP dengan batas waktu dan pembahasan lengkap.',
+      duration_minutes: 20,
+      status: 'terbit',
+      pick_mode: 'acak',
+      shuffle_questions: true,
+      shuffle_options: false,
+      allow_resume: true,
+      max_attempts: 0,
+      review_mode: 'langsung',
+      opens_at: '',
+      closes_at: '',
+      sections_json: JSON.stringify([
+        { category_id: 'cat-twk', code: 'TWK', count: 5, passing: 15 },
+        { category_id: 'cat-tiu', code: 'TIU', count: 5, passing: 15 },
+        { category_id: 'cat-tkp', code: 'TKP', count: 5, passing: 18 },
+      ]),
+      manual_ids_json: '[]',
+      created_at: nowIso(),
+    });
+  }
+
+  if (!getSetting(ss, 'learning_config', null)) {
+    setSetting(ss, 'learning_config', defaultLearningConfig());
+  }
+  if (getSetting(ss, 'registration_open', null) === null) {
+    setSetting(ss, 'registration_open', true);
+  }
+  setSetting(ss, 'terpasang', true);
+  getSecret();
+
+  // Hapus tab bawaan Sheet1 bila sudah ada tab Jlallah
+  var s1 = ss.getSheetByName('Sheet1');
+  if (s1 && ss.getSheets().length > 1) {
+    try { ss.deleteSheet(s1); } catch (e) {}
+  }
+
+  Logger.log('Pemasangan Jlallah selesai. Spreadsheet: ' + ss.getUrl());
+  return { ok: true, spreadsheetUrl: ss.getUrl() };
+}
+
+function kunciAkses() {
+  var ss = getSS();
+  DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+  getRootFolder().setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+  Logger.log('Akses Google Sheet dan Folder Drive berhasil dikunci (Private).');
+  return { ok: true };
+}
+
+// ---- HTTP Entrypoints ----
 
 function doGet() {
-  try {
-    var root = getRootFolder(DEFAULT_ROOT_FOLDER_ID);
-    var ss = ensureSpreadsheet(DEFAULT_ROOT_FOLDER_ID, DEFAULT_SPREADSHEET_NAME);
-    return jsonOut({
-      ok: true,
-      service: 'jlallah-drive-sheets',
-      folderId: root.getId(),
-      folderName: root.getName(),
-      folderUrl: root.getUrl(),
-      spreadsheetId: ss.getId(),
-      spreadsheetName: ss.getName(),
-      spreadsheetUrl: ss.getUrl(),
-    });
-  } catch (err) {
-    return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
-  }
+  return jsonOut({
+    aplikasi: 'Jlallah',
+    terpasang: isInstalled(),
+    versi: 2,
+  });
 }
 
 function doPost(e) {
+  var lock = null;
   try {
     if (!e || !e.postData || !e.postData.contents) {
-      return jsonOut({ ok: false, error: 'Payload kosong.' });
+      return jsonOut({ ok: false, status: 400, code: 'bad_request', message: 'Permintaan kosong.' });
     }
     var req = JSON.parse(e.postData.contents);
-    if (!checkToken(req.token)) {
-      return jsonOut({ ok: false, error: 'Token Apps Script tidak sesuai.' });
+    var method = String(req.m || 'GET').toUpperCase();
+    var rawPath = String(req.p || '/');
+    var body = req.b || {};
+    var token = req.t || '';
+
+    if (method !== 'GET') {
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(25000)) {
+        return jsonOut({ ok: false, status: 503, code: 'busy', message: 'Server sedang sibuk. Coba sesaat lagi.' });
+      }
     }
 
-    var action = String(req.action || '');
-    var rootId = req.folderId || DEFAULT_ROOT_FOLDER_ID;
-
-    if (action === 'ping') {
-      var root = getRootFolder(rootId);
-      var ss = ensureSpreadsheet(rootId, req.spreadsheetName || DEFAULT_SPREADSHEET_NAME, req.spreadsheetId);
+    var ss = getSS();
+    if (!isInstalled()) {
       return jsonOut({
-        ok: true,
-        folderId: root.getId(),
-        folderName: root.getName(),
-        folderUrl: root.getUrl(),
-        spreadsheetId: ss.getId(),
-        spreadsheetName: ss.getName(),
-        spreadsheetUrl: ss.getUrl(),
+        ok: false,
+        status: 503,
+        code: 'not_installed',
+        message: 'Aplikasi belum dipasang. Jalankan fungsi "pasang" di Apps Script.',
       });
     }
 
-    if (action === 'ensure_folder') {
-      var ensured = ensureFolderPath(rootId, req.folder);
-      return jsonOut({
-        ok: true,
-        id: ensured.getId(),
-        name: ensured.getName(),
-        webViewLink: ensured.getUrl(),
-      });
-    }
-
-    if (action === 'upload') {
-      var name = String(req.name || '').trim();
-      var mimeType = String(req.mimeType || 'application/octet-stream');
-      var dataBase64 = String(req.dataBase64 || '');
-      if (!name || !dataBase64) {
-        return jsonOut({ ok: false, error: 'Nama berkas dan dataBase64 wajib diisi.' });
-      }
-      var target = ensureFolderPath(rootId, req.folder || 'Jlallah');
-      var bytes = Utilities.base64Decode(dataBase64);
-      var blob = Utilities.newBlob(bytes, mimeType, name);
-      var created = target.createFile(blob);
-
-      if (req.saveAsLatest) {
-        var existing = target.getFilesByName(req.saveAsLatest);
-        while (existing.hasNext()) {
-          existing.next().setTrashed(true);
-        }
-        target.createFile(Utilities.newBlob(bytes, mimeType, req.saveAsLatest));
-      }
-
-      return jsonOut({
-        ok: true,
-        id: created.getId(),
-        name: created.getName(),
-        webViewLink: created.getUrl(),
-        directUrl: 'https://drive.google.com/uc?export=view&id=' + created.getId(),
-      });
-    }
-
-    if (action === 'get_file') {
-      var fileId = String(req.fileId || '').trim();
-      if (!fileId) return jsonOut({ ok: false, error: 'fileId wajib diisi.' });
-      var f = DriveApp.getFileById(fileId);
-      var fBlob = f.getBlob();
-      return jsonOut({
-        ok: true,
-        id: f.getId(),
-        name: f.getName(),
-        mimeType: fBlob.getContentType(),
-        dataBase64: Utilities.base64Encode(fBlob.getBytes()),
-      });
-    }
-
-    if (action === 'sync_sheets') {
-      var dbSheet = ensureSpreadsheet(rootId, req.spreadsheetName || DEFAULT_SPREADSHEET_NAME, req.spreadsheetId);
-      var sheets = Array.isArray(req.sheets) ? req.sheets : [];
-      var totalRows = 0;
-      var updated = [];
-
-      for (var i = 0; i < sheets.length; i++) {
-        var item = sheets[i];
-        if (!item || !item.name) continue;
-        var count = writeSheetTable(dbSheet, item.name, item.headers || [], item.rows || []);
-        totalRows += count;
-        updated.push({ name: item.name, rows: count });
-      }
-
-      // Hapus tab bawaan "Sheet1" bila tab Jlallah sudah dibuat
-      var defaultTab = dbSheet.getSheetByName('Sheet1');
-      if (defaultTab && dbSheet.getSheets().length > 1) {
-        dbSheet.deleteSheet(defaultTab);
-      }
-
-      return jsonOut({
-        ok: true,
-        spreadsheetId: dbSheet.getId(),
-        spreadsheetName: dbSheet.getName(),
-        spreadsheetUrl: dbSheet.getUrl(),
-        sheetsUpdated: updated.length,
-        totalRows: totalRows,
-        syncedAt: new Date().toISOString(),
-      });
-    }
-
-    if (action === 'latest_backup') {
-      var backupFolder = findFolderPath(rootId, req.folder || 'Jlallah/Backup/Database');
-      if (!backupFolder) {
-        return jsonOut({ ok: false, error: 'Folder backup belum ada di Google Drive.' });
-      }
-      var files = backupFolder.getFiles();
-      var latest = null;
-      while (files.hasNext()) {
-        var bf = files.next();
-        var fname = bf.getName();
-        if (!/\.json\.gz$/i.test(fname)) continue;
-        if (!latest || bf.getLastUpdated().getTime() > latest.getLastUpdated().getTime()) {
-          latest = bf;
-        }
-      }
-      if (!latest) {
-        return jsonOut({ ok: false, error: 'Belum ada berkas backup .json.gz di Google Drive.' });
-      }
-      return jsonOut({
-        ok: true,
-        id: latest.getId(),
-        name: latest.getName(),
-        updatedAt: latest.getLastUpdated().toISOString(),
-        dataBase64: Utilities.base64Encode(latest.getBlob().getBytes()),
-      });
-    }
-
-    return jsonOut({ ok: false, error: 'Aksi tidak dikenal: ' + action });
+    var parsed = parsePath(rawPath);
+    var result = dispatch(ss, method, parsed.path, parsed.query, body, token);
+    return jsonOut({ ok: true, data: result });
   } catch (err) {
-    return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
+    var status = (err && err.status) || 500;
+    var code = (err && err.code) || 'error';
+    var msg = (err && err.message) ? String(err.message) : String(err);
+    return jsonOut({ ok: false, status: status, code: code, message: msg });
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (e2) {}
+    }
   }
+}
+
+function apiError(status, message, code) {
+  var e = new Error(message);
+  e.status = status;
+  e.code = code || 'error';
+  return e;
+}
+
+function parsePath(raw) {
+  var qIdx = raw.indexOf('?');
+  var path = qIdx === -1 ? raw : raw.slice(0, qIdx);
+  var query = {};
+  if (qIdx !== -1) {
+    var qs = raw.slice(qIdx + 1).split('&');
+    for (var i = 0; i < qs.length; i++) {
+      if (!qs[i]) continue;
+      var kv = qs[i].split('=');
+      query[decodeURIComponent(kv[0])] = decodeURIComponent((kv[1] || '').replace(/\+/g, ' '));
+    }
+  }
+  return { path: path, query: query };
+}
+
+// ---- Domain Helpers ----
+
+function loadCategories(ss) {
+  var cats = readAll(ss, TABS.KATEGORI);
+  var subs = readAll(ss, TABS.SUBKATEGORI);
+  var qs = readAll(ss, TABS.SOAL).filter(function (q) { return String(q.status) === 'terbit'; });
+  cats.sort(function (a, b) { return asNum(a.sort_order, 0) - asNum(b.sort_order, 0); });
+  return cats.map(function (c) {
+    var cSubs = subs.filter(function (s) { return s.category_id === c.id; });
+    cSubs.sort(function (a, b) { return asNum(a.sort_order, 0) - asNum(b.sort_order, 0); });
+    return {
+      id: c.id,
+      code: String(c.code),
+      name: String(c.name),
+      description: String(c.description || ''),
+      scoring_type: String(c.scoring_type || 'benar_salah'),
+      sort_order: asNum(c.sort_order, 0),
+      question_count: qs.filter(function (q) { return q.category_id === c.id; }).length,
+      subcategories: cSubs.map(function (s) {
+        return {
+          id: s.id,
+          category_id: c.id,
+          name: String(s.name),
+          sort_order: asNum(s.sort_order, 0),
+          question_count: qs.filter(function (q) { return q.subcategory_id === s.id; }).length,
+        };
+      }),
+    };
+  });
+}
+
+function getLearningConfig(ss) {
+  return getSetting(ss, 'learning_config', defaultLearningConfig());
+}
+
+function effectivePlan(user) {
+  if (user.role === 'super_admin') return 'premium';
+  if (user.plan === 'premium' && user.premium_until && new Date(user.premium_until).getTime() > Date.now()) {
+    return 'premium';
+  }
+  return 'free';
+}
+
+function computeAccess(ss, user) {
+  var cfg = getLearningConfig(ss);
+  var exempt = user.role === 'super_admin';
+  var planCode = effectivePlan(user);
+  var plan = cfg.plans[planCode] || cfg.plans.free;
+  var resetAt = user.reset_at ? new Date(user.reset_at).getTime() : 0;
+  var today = wibDayKey();
+
+  var attempts = readAll(ss, TABS.PENGERJAAN).filter(function (a) {
+    if (a.user_id !== user.id || a.status !== 'selesai') return false;
+    var fin = a.finished_at ? new Date(a.finished_at).getTime() : 0;
+    return fin >= resetAt;
+  });
+
+  var studyUsedMs = 0;
+  var wrongUsed = 0;
+  for (var i = 0; i < attempts.length; i++) {
+    var a = attempts[i];
+    var sameDay = wibDayKey(a.finished_at) === today;
+    if (plan.study_period === 'akun' || (plan.study_period === 'hari' && sameDay)) {
+      studyUsedMs += asNum(a.duration_ms, 0);
+    }
+    if (a.mode === 'latihan') {
+      if (plan.wrong_period === 'akun' || (plan.wrong_period === 'hari' && sameDay)) {
+        wrongUsed += asNum(a.wrong, 0);
+      }
+    }
+  }
+
+  var studyLimitMs = (!exempt && plan.study_minutes) ? Number(plan.study_minutes) * 60000 : null;
+  var wrongLimit = (!exempt && plan.wrong_limit) ? Number(plan.wrong_limit) : null;
+  var studyRemainingMs = studyLimitMs === null ? null : Math.max(0, studyLimitMs - studyUsedMs);
+  var wrongRemaining = wrongLimit === null ? null : Math.max(0, wrongLimit - wrongUsed);
+  var locked = (!exempt && !plan.is_active) ||
+    (studyRemainingMs !== null && studyRemainingMs <= 0) ||
+    (wrongRemaining !== null && wrongRemaining <= 0);
+
+  return {
+    plan: planCode,
+    planName: plan.name,
+    exempt: exempt,
+    locked: locked,
+    message: locked ? 'Batas belajar untuk paket ' + plan.name + ' telah tercapai.' : null,
+    premiumUntil: planCode === 'premium' && !exempt ? (user.premium_until || null) : null,
+    sessionQuestions: exempt ? 100 : asNum(plan.session_questions, 7),
+    wrongLimit: wrongLimit,
+    wrongRemaining: wrongRemaining,
+    wrongPeriod: plan.wrong_period || 'hari',
+    studyLimitMs: studyLimitMs,
+    studyRemainingMs: studyRemainingMs,
+    studyUsedMs: studyUsedMs,
+    studyPeriod: plan.study_period || 'hari',
+    features: {
+      practice: exempt ? true : !!plan.feature_practice,
+      exam: exempt ? true : !!plan.feature_exam,
+      review: exempt ? true : !!plan.feature_review,
+    },
+  };
+}
+
+function computeStats(ss, userId) {
+  var cats = readAll(ss, TABS.KATEGORI);
+  var done = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === userId && a.status === 'selesai'; });
+  var totals = { attempts: done.length, exams: 0, answered: 0, correct: 0, wrong: 0, duration_ms: 0, avg_time_ms: 0, best: 0 };
+  var catMap = {};
+  for (var c = 0; c < cats.length; c++) {
+    catMap[cats[c].id] = { code: cats[c].code, score: 0, max: 0, ms: 0, total: 0 };
+  }
+  var subAgg = {};
+  var trend = [];
+  for (var i = 0; i < done.length; i++) {
+    var a = done[i];
+    var p = safeJson(a.payload_json, {});
+    if (a.mode === 'ujian') {
+      totals.exams++;
+      if (asNum(a.total_score, 0) > totals.best) totals.best = asNum(a.total_score, 0);
+    }
+    var ans = asNum(a.total_questions, 0) - asNum(a.empty, 0);
+    totals.answered += Math.max(0, ans);
+    totals.correct += asNum(a.correct, 0);
+    totals.wrong += asNum(a.wrong, 0);
+    totals.duration_ms += asNum(a.duration_ms, 0);
+    var maxS = asNum(a.max_score, 0);
+    trend.push({ label: '#' + (i + 1), rate: maxS ? asNum(a.total_score, 0) / maxS : 0, score: asNum(a.total_score, 0), max: maxS, title: a.title });
+    var secs = p.sections || [];
+    for (var si = 0; si < secs.length; si++) {
+      var s = secs[si];
+      if (!catMap[s.categoryId]) catMap[s.categoryId] = { code: s.code, score: 0, max: 0, ms: 0, total: 0 };
+      catMap[s.categoryId].score += s.score || 0;
+      catMap[s.categoryId].max += s.max || 0;
+      catMap[s.categoryId].ms += s.ms || 0;
+      catMap[s.categoryId].total += s.total || 0;
+      var subs = s.subs || [];
+      for (var k = 0; k < subs.length; k++) {
+        var sb = subs[k];
+        if (!sb.id || sb.id === 'umum') continue;
+        if (!subAgg[sb.id]) subAgg[sb.id] = { subcategoryId: sb.id, categoryId: s.categoryId, code: s.code, name: sb.name, total: 0, score: 0, max: 0 };
+        subAgg[sb.id].total += sb.total || 0;
+        subAgg[sb.id].score += sb.score || 0;
+        subAgg[sb.id].max += sb.max || 0;
+      }
+    }
+  }
+  totals.avg_time_ms = totals.answered ? Math.round(totals.duration_ms / totals.answered) : 0;
+  var categories = Object.keys(catMap).map(function (id) {
+    var x = catMap[id];
+    return { code: x.code, rate: x.max ? x.score / x.max : 0, avgMs: x.total ? Math.round(x.ms / x.total) : 0 };
+  });
+  var recs = Object.keys(subAgg).map(function (k) {
+    var r = subAgg[k];
+    r.rate = r.max ? r.score / r.max : 0;
+    return r;
+  }).filter(function (r) { return r.total >= 3 && r.rate < 0.8; }).sort(function (a, b) { return a.rate - b.rate; }).slice(0, 5);
+
+  var insights = [];
+  if (done.length === 0) {
+    insights.push({ kind: 'info', text: 'Belum ada pengerjaan selesai. Mulai latihan pertama untuk melihat analisis nilai.' });
+  } else {
+    insights.push({ kind: 'baik', text: 'Anda telah menyelesaikan ' + done.length + ' sesi latihan/simulasi.' });
+    if (recs.length) {
+      insights.push({ kind: 'perhatian', text: 'Fokuskan latihan pada subkategori ' + recs[0].name + ' (' + recs[0].code + ').' });
+    }
+  }
+  return { totals: totals, trend: trend.slice(-15), categories: categories, insights: insights, recommendations: recs };
+}
+
+function shuffleArr(arr) {
+  var a = arr.slice();
+  for (var i = a.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+
+function scoreAttempt(ss, attRow, reason) {
+  if (attRow.status === 'selesai') return safeJson(attRow.payload_json, {});
+  var payload = safeJson(attRow.payload_json, {});
+  var cats = readAll(ss, TABS.KATEGORI);
+  var subs = readAll(ss, TABS.SUBKATEGORI);
+  var qs = readAll(ss, TABS.SOAL);
+  var catById = {}, subById = {}, qById = {};
+  for (var i = 0; i < cats.length; i++) catById[cats[i].id] = cats[i];
+  for (var j = 0; j < subs.length; j++) subById[subs[j].id] = subs[j].name;
+  for (var k = 0; k < qs.length; k++) qById[qs[k].id] = qs[k];
+
+  var items = payload.items || [];
+  var times = payload.times || {};
+  var examSections = payload.examSections || [];
+  var totalScore = 0, maxScore = 0, correct = 0, wrong = 0, empty = 0, answered = 0, totalMs = 0;
+  var peta = [];
+  var fastest = null, slowest = null;
+  var secMap = {};
+
+  for (var idx = 0; idx < items.length; idx++) {
+    var it = items[idx];
+    var q = qById[it.questionId];
+    if (!q) continue;
+    var opts = safeJson(q.options_json, []);
+    var cat = catById[q.category_id] || { id: q.category_id, code: 'UMUM', scoring_type: 'benar_salah' };
+    var isBobot = String(cat.scoring_type) === 'bobot';
+    var qMax = 5;
+    for (var oi = 0; oi < opts.length; oi++) {
+      if (asNum(opts[oi].weight, 0) > qMax) qMax = asNum(opts[oi].weight, 0);
+    }
+    var chosen = null;
+    for (var ci = 0; ci < opts.length; ci++) {
+      if (opts[ci].id === it.optionId) { chosen = opts[ci]; break; }
+    }
+    var score = chosen ? asNum(chosen.weight, chosen.isCorrect ? 5 : 0) : 0;
+    var petaStatus = !chosen ? 'kosong' : (isBobot ? (score === qMax ? 'benar' : 'sebagian') : (chosen.isCorrect ? 'benar' : 'salah'));
+    var ms = Math.max(1000, asNum(times[q.id], 5000));
+    totalScore += score;
+    maxScore += qMax;
+    totalMs += ms;
+    if (!chosen) empty++;
+    else {
+      answered++;
+      if (chosen.isCorrect || (isBobot && score === qMax)) correct++;
+      else wrong++;
+    }
+    it.score = score;
+    it.maxScore = qMax;
+    it.status = petaStatus === 'sebagian' ? 'benar' : petaStatus;
+    it.timeMs = ms;
+    peta.push({ s: petaStatus, ms: ms });
+    if (!fastest || ms < fastest.ms) fastest = { position: idx + 1, ms: ms };
+    if (!slowest || ms > slowest.ms) slowest = { position: idx + 1, ms: ms };
+
+    if (!secMap[cat.id]) {
+      var exSec = null;
+      for (var es = 0; es < examSections.length; es++) {
+        if (examSections[es].category_id === cat.id) { exSec = examSections[es]; break; }
+      }
+      secMap[cat.id] = {
+        categoryId: cat.id, code: cat.code, scoringType: cat.scoring_type,
+        score: 0, max: 0, total: 0, ms: 0,
+        passing: exSec && exSec.passing !== null && exSec.passing !== undefined ? Number(exSec.passing) : null,
+        subsMap: {},
+      };
+    }
+    var sec = secMap[cat.id];
+    sec.score += score; sec.max += qMax; sec.total += 1; sec.ms += ms;
+    var sid = q.subcategory_id || 'umum';
+    if (!sec.subsMap[sid]) sec.subsMap[sid] = { id: sid, name: subById[sid] || cat.code, total: 0, score: 0, max: 0, ms: 0 };
+    sec.subsMap[sid].total += 1; sec.subsMap[sid].score += score; sec.subsMap[sid].max += qMax; sec.subsMap[sid].ms += ms;
+  }
+
+  var sections = Object.keys(secMap).map(function (id) {
+    var s = secMap[id];
+    return {
+      categoryId: s.categoryId, code: s.code, scoringType: s.scoringType,
+      score: s.score, max: s.max, total: s.total, ms: s.ms,
+      passing: s.passing,
+      passed: s.passing === null ? null : s.score >= s.passing,
+      subs: Object.keys(s.subsMap).map(function (sk) { return s.subsMap[sk]; }),
+    };
+  });
+  var hasPassing = sections.some(function (s) { return s.passing !== null; });
+  var passed = hasPassing ? sections.every(function (s) { return s.passing === null || s.passed; }) : null;
+  var finishedAt = nowIso();
+
+  payload.items = items;
+  payload.sections = sections;
+  payload.peta = peta;
+  payload.fastest = fastest;
+  payload.slowest = slowest;
+  payload.answered = answered;
+  payload.avgTimeMs = items.length ? Math.round(totalMs / items.length) : 0;
+
+  attRow.status = 'selesai';
+  attRow.finish_reason = reason || 'selesai';
+  attRow.finished_at = finishedAt;
+  attRow.duration_ms = totalMs;
+  attRow.total_score = totalScore;
+  attRow.max_score = maxScore;
+  attRow.passed = passed === null ? '' : passed;
+  attRow.correct = correct;
+  attRow.wrong = wrong;
+  attRow.empty = empty;
+  attRow.total_questions = items.length;
+  attRow.payload_json = JSON.stringify(payload);
+  updateRow(ss, TABS.PENGERJAAN, attRow._row, attRow);
+  return payload;
+}
+
+function attemptSummary(a) {
+  return {
+    id: a.id, title: a.title, mode: a.mode, status: a.status,
+    total_score: asNum(a.total_score, 0), max_score: asNum(a.max_score, 0),
+    passed: a.passed === '' || a.passed === null || a.passed === undefined ? null : asBool(a.passed),
+    started_at: a.started_at, finished_at: a.finished_at || null,
+  };
+}
+
+function buildQuestionFromDraft(ss, draft, existing) {
+  var cats = readAll(ss, TABS.KATEGORI);
+  var cat = null;
+  var catKey = String(draft.category || draft.categoryId || '').trim().toLowerCase();
+  for (var i = 0; i < cats.length; i++) {
+    if (cats[i].id === draft.categoryId || String(cats[i].code).toLowerCase() === catKey || String(cats[i].name).toLowerCase() === catKey) {
+      cat = cats[i]; break;
+    }
+  }
+  if (!cat) throw apiError(400, 'Kategori tidak ditemukan.');
+  var subs = readAll(ss, TABS.SUBKATEGORI).filter(function (s) { return s.category_id === cat.id; });
+  var subId = '';
+  var subKey = String(draft.subcategory || draft.subcategoryId || '').trim().toLowerCase();
+  if (subKey) {
+    for (var si = 0; si < subs.length; si++) {
+      if (subs[si].id === draft.subcategoryId || String(subs[si].name).toLowerCase() === subKey) {
+        subId = subs[si].id; break;
+      }
+    }
+  }
+  var qId = existing ? existing.id : uid('q');
+  var isBobot = String(cat.scoring_type) === 'bobot';
+  var ans = String(draft.answer || '').trim().toUpperCase();
+  var rawOpts = Array.isArray(draft.options) ? draft.options : [];
+  var maxW = 0;
+  for (var oi = 0; oi < rawOpts.length; oi++) {
+    if (asNum(rawOpts[oi].weight, 0) > maxW) maxW = asNum(rawOpts[oi].weight, 0);
+  }
+  var opts = rawOpts.map(function (o, idx) {
+    var lbl = String(o.label || 'ABCDE'[idx] || 'A').toUpperCase();
+    var w = isBobot ? asNum(o.weight, 0) : (lbl === ans ? 5 : 0);
+    return {
+      id: o.id || (qId + '_' + lbl),
+      label: lbl,
+      body: String(o.body || ''),
+      mediaId: o.mediaId || null,
+      weight: w,
+      isCorrect: isBobot ? (maxW > 0 && w === maxW) : (lbl === ans),
+    };
+  });
+  var code = String(draft.code || '').trim().toUpperCase() || (cat.code + '-' + String(Date.now()).slice(-5));
+  var bodyText = String(draft.body || '').trim();
+  return {
+    id: qId,
+    sidik: sha256(cat.id + '|' + bodyText.toLowerCase()),
+    code: code,
+    category_id: cat.id,
+    subcategory_id: subId,
+    type: String(draft.type || 'teks'),
+    body: bodyText,
+    options_json: JSON.stringify(opts),
+    answer: ans,
+    explanation: String(draft.explanation || ''),
+    question_media_json: JSON.stringify(draft.questionMedia || draft.media || []),
+    explanation_media_json: JSON.stringify(draft.explanationMedia || []),
+    difficulty: String(draft.difficulty || 'sedang'),
+    status: String(draft.status || 'draf'),
+    created_at: existing ? existing.created_at : nowIso(),
+    updated_at: nowIso(),
+  };
+}
+
+// ---- Router utama ----
+
+function dispatch(ss, method, path, query, body, token) {
+  var users = readAll(ss, TABS.PENGGUNA);
+  var hasAdmin = users.some(function (u) { return u.role === 'super_admin' && asBool(u.is_active); });
+
+  // Publik
+  if (method === 'GET' && path === '/auth/status') {
+    return {
+      needsSetup: !hasAdmin,
+      setupKeyRequired: !!SETUP_KEY,
+      registrationOpen: !!getSetting(ss, 'registration_open', true),
+    };
+  }
+  if (method === 'GET' && path === '/categories') {
+    return { items: loadCategories(ss) };
+  }
+  if (method === 'POST' && path === '/auth/setup') {
+    if (hasAdmin) throw apiError(409, 'Super Admin sudah ada.');
+    if (SETUP_KEY && String(body.setupKey || '') !== SETUP_KEY) throw apiError(403, 'Kunci setup salah.');
+    var sEmail = String(body.email || '').trim().toLowerCase();
+    var sName = String(body.name || 'Super Admin').trim();
+    if (!sEmail || !body.password) throw apiError(400, 'Nama, email, dan kata sandi wajib diisi.');
+    var sSalt = uid('salt');
+    var admin = {
+      id: uid('usr'), name: sName, email: sEmail,
+      password_hash: hashStoredPassword(sSalt, body.password), salt: sSalt,
+      role: 'super_admin', is_active: true, plan: 'premium', premium_until: '',
+      reset_at: '', last_login_at: nowIso(), created_at: nowIso(),
+    };
+    appendObj(ss, TABS.PENGGUNA, admin);
+    addAudit(ss, admin, 'setup.super_admin', { email: sEmail });
+    return { accessToken: signToken(admin.id, admin.role), user: { id: admin.id, name: admin.name, email: admin.email, role: admin.role } };
+  }
+  if (method === 'POST' && path === '/auth/register') {
+    if (!getSetting(ss, 'registration_open', true)) throw apiError(403, 'Pendaftaran sedang ditutup oleh admin.');
+    var rEmail = String(body.email || '').trim().toLowerCase();
+    var rName = String(body.name || '').trim();
+    if (!rEmail || !rName || !body.password) throw apiError(400, 'Nama, email, dan kata sandi wajib diisi.');
+    if (users.some(function (u) { return String(u.email).toLowerCase() === rEmail; })) throw apiError(409, 'Email sudah terdaftar.');
+    var rSalt = uid('salt');
+    var newU = {
+      id: uid('usr'), name: rName, email: rEmail,
+      password_hash: hashStoredPassword(rSalt, body.password), salt: rSalt,
+      role: 'user', is_active: true, plan: 'free', premium_until: '',
+      reset_at: '', last_login_at: nowIso(), created_at: nowIso(),
+    };
+    appendObj(ss, TABS.PENGGUNA, newU);
+    addAudit(ss, newU, 'auth.register', { email: rEmail });
+    return { accessToken: signToken(newU.id, newU.role), user: { id: newU.id, name: newU.name, email: newU.email, role: newU.role } };
+  }
+  if (method === 'POST' && path === '/auth/login') {
+    var lEmail = String(body.email || '').trim().toLowerCase();
+    var found = null;
+    for (var i = 0; i < users.length; i++) {
+      if (String(users[i].email).toLowerCase() === lEmail) { found = users[i]; break; }
+    }
+    if (!found || hashStoredPassword(found.salt, body.password) !== String(found.password_hash)) {
+      throw apiError(401, 'Email atau kata sandi salah.');
+    }
+    if (!asBool(found.is_active)) throw apiError(403, 'Akun dinonaktifkan oleh admin.');
+    found.last_login_at = nowIso();
+    updateRow(ss, TABS.PENGGUNA, found._row, found);
+    addAudit(ss, found, 'auth.login', { email: lEmail });
+    return { accessToken: signToken(found.id, found.role), user: { id: found.id, name: found.name, email: found.email, role: found.role } };
+  }
+
+  // Media (boleh diakses publik/terautentikasi untuk menampilkan gambar soal & jawaban dari Drive)
+  var mMedia = path.match(/^\/media\/([^/]+)$/);
+  if (method === 'GET' && mMedia) {
+    var f = DriveApp.getFileById(mMedia[1]);
+    var blob = f.getBlob();
+    return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+  }
+
+  // Autentikasi wajib
+  var tok = verifyToken(token);
+  if (!tok) throw apiError(401, 'Sesi berakhir. Silakan masuk kembali.', 'unauthorized');
+  var me = null;
+  for (var ui = 0; ui < users.length; ui++) {
+    if (users[ui].id === tok.uid) { me = users[ui]; break; }
+  }
+  if (!me || !asBool(me.is_active)) throw apiError(401, 'Akun tidak aktif.', 'unauthorized');
+
+  if (method === 'GET' && path === '/auth/me') {
+    return { user: { id: me.id, name: me.name, email: me.email, role: me.role } };
+  }
+  if (method === 'PATCH' && path === '/auth/me') {
+    if (body.name) me.name = String(body.name).trim();
+    updateRow(ss, TABS.PENGGUNA, me._row, me);
+    return { user: { id: me.id, name: me.name, email: me.email, role: me.role } };
+  }
+  if (method === 'POST' && path === '/auth/change-password') {
+    if (hashStoredPassword(me.salt, body.currentPassword) !== String(me.password_hash)) {
+      throw apiError(400, 'Kata sandi lama salah.');
+    }
+    var nSalt = uid('salt');
+    me.salt = nSalt;
+    me.password_hash = hashStoredPassword(nSalt, body.newPassword);
+    updateRow(ss, TABS.PENGGUNA, me._row, me);
+    addAudit(ss, me, 'auth.change_password', {});
+    return { ok: true };
+  }
+
+  // Peserta
+  if (method === 'GET' && path === '/me/access') {
+    return computeAccess(ss, me);
+  }
+  if (method === 'GET' && path === '/me/home') {
+    var myAtts = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === me.id; }).reverse();
+    return {
+      access: computeAccess(ss, me),
+      stats: computeStats(ss, me.id),
+      recent: myAtts.slice(0, 5).map(attemptSummary),
+    };
+  }
+  if (method === 'GET' && path === '/attempts') {
+    var page = Math.max(1, asNum(query.page, 1));
+    var limit = 20;
+    var allMine = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === me.id; }).reverse().map(attemptSummary);
+    return { items: allMine.slice((page - 1) * limit, page * limit), total: allMine.length, page: page, pages: Math.max(1, Math.ceil(allMine.length / limit)), limit: limit };
+  }
+  if (method === 'GET' && path === '/exams') {
+    var allEx = readAll(ss, TABS.UJIAN).filter(function (e) { return e.status === 'terbit'; });
+    var myA = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === me.id; });
+    var pubQs = readAll(ss, TABS.SOAL).filter(function (q) { return q.status === 'terbit'; });
+    return {
+      items: allEx.map(function (e) {
+        var secs = safeJson(e.sections_json, []);
+        var manualIds = safeJson(e.manual_ids_json, []);
+        var run = myA.filter(function (a) { return a.exam_id === e.id && a.status === 'berlangsung'; })[0];
+        var doneC = myA.filter(function (a) { return a.exam_id === e.id && a.status === 'selesai'; }).length;
+        var shortage = [];
+        if (e.pick_mode !== 'manual') {
+          for (var si = 0; si < secs.length; si++) {
+            var have = pubQs.filter(function (q) { return q.category_id === secs[si].category_id; }).length;
+            if (have < secs[si].count) shortage.push({ code: secs[si].code, have: have, need: secs[si].count });
+          }
+        }
+        return {
+          id: e.id, title: e.title, description: e.description,
+          duration_minutes: asNum(e.duration_minutes, 100),
+          allow_resume: asBool(e.allow_resume), max_attempts: asNum(e.max_attempts, 0),
+          opens_at: e.opens_at || null, closes_at: e.closes_at || null,
+          sections: secs,
+          question_count: e.pick_mode === 'manual' ? manualIds.length : secs.reduce(function (s, x) { return s + asNum(x.count, 0); }, 0),
+          running_attempt_id: run ? run.id : null, my_attempts: doneC, shortage: shortage,
+        };
+      }),
+    };
+  }
+  if (method === 'POST' && path === '/practice') {
+    var acc = computeAccess(ss, me);
+    if (acc.locked || !acc.features.practice) throw apiError(403, acc.message || 'Akses latihan tidak tersedia.');
+    var pub = readAll(ss, TABS.SOAL).filter(function (q) {
+      return q.status === 'terbit' && (!body.categoryId || q.category_id === body.categoryId) && (!body.subcategoryId || q.subcategory_id === body.subcategoryId);
+    });
+    if (!pub.length) throw apiError(400, 'Belum ada soal terbit pada kategori ini.');
+    var cnt = Math.min(asNum(body.count, 5), pub.length, acc.sessionQuestions);
+    var picked = shuffleArr(pub).slice(0, cnt);
+    var cats = readAll(ss, TABS.KATEGORI);
+    var catObj = cats.filter(function (c) { return c.id === body.categoryId; })[0];
+    var mins = body.timed ? Math.max(1, Math.ceil((cnt * 55) / 60)) : 0;
+    var attId = uid('att');
+    var payload = {
+      currentPosition: 1,
+      times: {},
+      items: picked.map(function (q, i) { return { questionId: q.id, position: i + 1, optionId: null, flagged: false }; }),
+    };
+    appendObj(ss, TABS.PENGERJAAN, {
+      id: attId, user_id: me.id, exam_id: '', mode: 'latihan',
+      title: 'Latihan ' + (catObj ? catObj.code : 'CPNS') + ' (' + cnt + ' soal)',
+      status: 'berlangsung', finish_reason: '', started_at: nowIso(), finished_at: '',
+      expires_at: mins ? new Date(Date.now() + mins * 60000).toISOString() : '',
+      duration_minutes: mins, duration_ms: 0, total_score: 0, max_score: 0, passed: '',
+      correct: 0, wrong: 0, empty: 0, total_questions: cnt, payload_json: JSON.stringify(payload),
+    });
+    return { attemptId: attId };
+  }
+  var mExStart = path.match(/^\/exams\/([^/]+)\/start$/);
+  if (method === 'POST' && mExStart) {
+    var acc2 = computeAccess(ss, me);
+    if (acc2.locked || !acc2.features.exam) throw apiError(403, acc2.message || 'Simulasi hanya tersedia untuk paket PREMIUM.');
+    var ex = readAll(ss, TABS.UJIAN).filter(function (x) { return x.id === mExStart[1]; })[0];
+    if (!ex) throw apiError(404, 'Simulasi tidak ditemukan.');
+    var running = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === me.id && a.exam_id === ex.id && a.status === 'berlangsung'; })[0];
+    if (running) return { attemptId: running.id };
+    var allPub = readAll(ss, TABS.SOAL).filter(function (q) { return q.status === 'terbit'; });
+    var secs = safeJson(ex.sections_json, []);
+    var manualIds = safeJson(ex.manual_ids_json, []);
+    var pickedQs = [];
+    if (ex.pick_mode === 'manual') {
+      for (var mi = 0; mi < manualIds.length; mi++) {
+        var mq = allPub.filter(function (q) { return q.id === manualIds[mi]; })[0];
+        if (mq) pickedQs.push(mq);
+      }
+    } else {
+      for (var si = 0; si < secs.length; si++) {
+        var pool = shuffleArr(allPub.filter(function (q) { return q.category_id === secs[si].category_id; }));
+        pickedQs = pickedQs.concat(pool.slice(0, asNum(secs[si].count, 5)));
+      }
+    }
+    if (!pickedQs.length) throw apiError(400, 'Bank soal belum cukup untuk simulasi ini.');
+    var attId2 = uid('att');
+    var durMin = asNum(ex.duration_minutes, 100);
+    var p2 = {
+      currentPosition: 1, times: {}, examSections: secs,
+      items: pickedQs.map(function (q, i) { return { questionId: q.id, position: i + 1, optionId: null, flagged: false }; }),
+    };
+    appendObj(ss, TABS.PENGERJAAN, {
+      id: attId2, user_id: me.id, exam_id: ex.id, mode: 'ujian',
+      title: ex.title, status: 'berlangsung', finish_reason: '', started_at: nowIso(), finished_at: '',
+      expires_at: new Date(Date.now() + durMin * 60000).toISOString(),
+      duration_minutes: durMin, duration_ms: 0, total_score: 0, max_score: 0, passed: '',
+      correct: 0, wrong: 0, empty: 0, total_questions: pickedQs.length, payload_json: JSON.stringify(p2),
+    });
+    addAudit(ss, me, 'ujian.mulai', { judul: ex.title });
+    return { attemptId: attId2 };
+  }
+
+  var mAtt = path.match(/^\/attempts\/([^/]+)(?:\/(progress|finish|result|review))?$/);
+  if (mAtt) {
+    var att = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.id === mAtt[1]; })[0];
+    if (!att || (att.user_id !== me.id && me.role !== 'super_admin')) throw apiError(404, 'Sesi ujian tidak ditemukan.');
+    var act = mAtt[2] || '';
+    var pAtt = safeJson(att.payload_json, {});
+
+    if (method === 'GET' && !act) {
+      if (att.status === 'berlangsung' && att.expires_at && new Date(att.expires_at).getTime() <= Date.now()) {
+        scoreAttempt(ss, att, 'waktu_habis');
+      }
+      var cats2 = readAll(ss, TABS.KATEGORI);
+      var qs2 = readAll(ss, TABS.SOAL);
+      var catCode = {}, qById = {};
+      for (var c2 = 0; c2 < cats2.length; c2++) catCode[cats2[c2].id] = cats2[c2].code;
+      for (var q2 = 0; q2 < qs2.length; q2++) qById[qs2[q2].id] = qs2[q2];
+      var outQs = (pAtt.items || []).map(function (it) {
+        var q = qById[it.questionId] || { body: '(soal dihapus)', options_json: '[]', question_media_json: '[]', category_id: '' };
+        var opts = safeJson(q.options_json, []);
+        return {
+          id: it.questionId, position: it.position, category: catCode[q.category_id] || 'CPNS',
+          body: q.body, media: safeJson(q.question_media_json, []),
+          optionId: it.optionId || null, flagged: !!it.flagged,
+          options: opts.map(function (o) { return { id: o.id, label: o.label, body: o.body, mediaId: o.mediaId || null }; }),
+        };
+      });
+      return {
+        id: att.id, title: att.title, mode: att.mode, status: att.status,
+        serverTime: nowIso(), expiresAt: att.expires_at || null, warnMinutes: 5,
+        allowResume: true, currentPosition: pAtt.currentPosition || 1,
+        times: pAtt.times || {}, questions: outQs,
+      };
+    }
+    if (method === 'PUT' && act === 'progress') {
+      if (att.status === 'selesai') return { finished: true, serverTime: nowIso() };
+      if (Array.isArray(body.answers)) {
+        for (var ai = 0; ai < body.answers.length; ai++) {
+          var ans = body.answers[ai];
+          for (var ii = 0; ii < (pAtt.items || []).length; ii++) {
+            if (pAtt.items[ii].questionId === ans.questionId) {
+              if ('optionId' in ans) pAtt.items[ii].optionId = ans.optionId;
+              if ('flagged' in ans) pAtt.items[ii].flagged = !!ans.flagged;
+            }
+          }
+        }
+      }
+      if (body.times) {
+        pAtt.times = pAtt.times || {};
+        var tk = Object.keys(body.times);
+        for (var ti = 0; ti < tk.length; ti++) pAtt.times[tk[ti]] = body.times[tk[ti]];
+      }
+      if (body.currentPosition) pAtt.currentPosition = body.currentPosition;
+      att.payload_json = JSON.stringify(pAtt);
+      updateRow(ss, TABS.PENGERJAAN, att._row, att);
+      return { finished: false, serverTime: nowIso() };
+    }
+    if (method === 'POST' && act === 'finish') {
+      if (att.status !== 'selesai') {
+        if (Array.isArray(body.answers)) {
+          for (var fa = 0; fa < body.answers.length; fa++) {
+            var an = body.answers[fa];
+            for (var fi = 0; fi < (pAtt.items || []).length; fi++) {
+              if (pAtt.items[fi].questionId === an.questionId) {
+                if ('optionId' in an) pAtt.items[fi].optionId = an.optionId;
+                if ('flagged' in an) pAtt.items[fi].flagged = !!an.flagged;
+              }
+            }
+          }
+        }
+        if (body.times) {
+          pAtt.times = pAtt.times || {};
+          var fk = Object.keys(body.times);
+          for (var fti = 0; fti < fk.length; fti++) pAtt.times[fk[fti]] = body.times[fk[fti]];
+        }
+        att.payload_json = JSON.stringify(pAtt);
+        scoreAttempt(ss, att, 'selesai');
+      }
+      return { ok: true, id: att.id };
+    }
+    if (method === 'GET' && act === 'result') {
+      if (att.status !== 'selesai') pAtt = scoreAttempt(ss, att, 'selesai');
+      var myAcc = computeAccess(ss, me);
+      return {
+        id: att.id, title: att.title, mode: att.mode, examId: att.exam_id || null,
+        finishedAt: att.finished_at, finishReason: att.finish_reason || 'selesai',
+        totalScore: asNum(att.total_score, 0), maxScore: asNum(att.max_score, 0),
+        passed: att.passed === '' ? null : asBool(att.passed),
+        correct: asNum(att.correct, 0), wrong: asNum(att.wrong, 0), empty: asNum(att.empty, 0),
+        answered: asNum(pAtt.answered, asNum(att.total_questions, 0) - asNum(att.empty, 0)),
+        totalQuestions: asNum(att.total_questions, 0),
+        durationMs: asNum(att.duration_ms, 0), durationMinutes: asNum(att.duration_minutes, 0) || null,
+        avgTimeMs: asNum(pAtt.avgTimeMs, 0), fastest: pAtt.fastest || null, slowest: pAtt.slowest || null,
+        sections: pAtt.sections || [], peta: pAtt.peta || [],
+        review: { open: myAcc.features.review, reason: myAcc.features.review ? null : 'Pembahasan tidak termasuk paket Anda.', at: null },
+        access: myAcc, recommendations: [],
+      };
+    }
+    if (method === 'GET' && act === 'review') {
+      if (att.status !== 'selesai') pAtt = scoreAttempt(ss, att, 'selesai');
+      var cats3 = readAll(ss, TABS.KATEGORI);
+      var subs3 = readAll(ss, TABS.SUBKATEGORI);
+      var qs3 = readAll(ss, TABS.SOAL);
+      var cMap3 = {}, sMap3 = {}, qMap3 = {};
+      for (var c3 = 0; c3 < cats3.length; c3++) cMap3[cats3[c3].id] = cats3[c3];
+      for (var s3 = 0; s3 < subs3.length; s3++) sMap3[subs3[s3].id] = subs3[s3].name;
+      for (var q3 = 0; q3 < qs3.length; q3++) qMap3[qs3[q3].id] = qs3[q3];
+      var rItems = (pAtt.items || []).map(function (it) {
+        var q = qMap3[it.questionId] || { body: '', options_json: '[]', question_media_json: '[]', explanation: '', explanation_media_json: '[]', category_id: '', subcategory_id: '' };
+        var cat = cMap3[q.category_id] || { code: 'CPNS', scoring_type: 'benar_salah' };
+        return {
+          position: it.position, category: cat.code, subcategory: sMap3[q.subcategory_id] || '',
+          scoringType: cat.scoring_type, body: q.body, media: safeJson(q.question_media_json, []),
+          optionId: it.optionId || null, score: asNum(it.score, 0), maxScore: asNum(it.maxScore, 5),
+          status: it.status || 'kosong', timeMs: asNum(it.timeMs, 0),
+          explanation: q.explanation || '', explanationMedia: safeJson(q.explanation_media_json, []),
+          options: safeJson(q.options_json, []).map(function (o) {
+            return { id: o.id, label: o.label, body: o.body, weight: asNum(o.weight, 0), isCorrect: !!o.isCorrect, mediaId: o.mediaId || null };
+          }),
+        };
+      });
+      return { title: att.title, open: true, reason: null, at: null, items: rItems };
+    }
+  }
+
+  // Langganan peserta
+  if (method === 'GET' && path === '/subscription') {
+    var cfgS = getLearningConfig(ss);
+    var reqs = readAll(ss, TABS.PERMINTAAN).filter(function (r) { return r.user_id === me.id; }).reverse();
+    return { plans: cfgS.plans, packages: cfgS.packages, paymentInfo: cfgS.payment_info, requests: reqs };
+  }
+  if (method === 'POST' && path === '/subscription/requests') {
+    var cfgR = getLearningConfig(ss);
+    var pkg = (cfgR.packages || []).filter(function (x) { return x.id === body.packageId; })[0] || cfgR.packages[0];
+    var proofId = '';
+    if (body.proof) {
+      var pf = ensureSubfolder(ensureSubfolder(getRootFolder(), 'Jlallah'), 'Bukti_Transfer');
+      var bytes = Utilities.base64Decode(String(body.proof));
+      var created = pf.createFile(Utilities.newBlob(bytes, 'image/jpeg', 'bukti_' + Date.now() + '.jpg'));
+      proofId = created.getId();
+    }
+    var reqObj = {
+      id: uid('sub'), user_id: me.id, name: me.name, email: me.email,
+      package_name: pkg.name, days: pkg.days, price: pkg.price,
+      sender_name: String(body.senderName || me.name), proof_id: proofId,
+      status: 'menunggu', note: '', reviewed_at: '', created_at: nowIso(),
+    };
+    appendObj(ss, TABS.PERMINTAAN, reqObj);
+    addAudit(ss, me, 'langganan.minta', { email: me.email, hari: pkg.days });
+    return reqObj;
+  }
+  var mSubCancel = path.match(/^\/subscription\/requests\/([^/]+)\/cancel$/);
+  if (method === 'POST' && mSubCancel) {
+    var rRow = readAll(ss, TABS.PERMINTAAN).filter(function (r) { return r.id === mSubCancel[1] && r.user_id === me.id; })[0];
+    if (!rRow) throw apiError(404, 'Permintaan tidak ditemukan.');
+    rRow.status = 'dibatalkan';
+    updateRow(ss, TABS.PERMINTAAN, rRow._row, rRow);
+    return { ok: true };
+  }
+
+  // ---- Admin (hanya Super Admin) ----
+  if (path.indexOf('/admin/') === 0) {
+    if (me.role !== 'super_admin') throw apiError(403, 'Hanya Super Admin yang dapat membuka halaman ini.');
+
+    if (method === 'GET' && path === '/admin/dashboard') {
+      var allQ = readAll(ss, TABS.SOAL);
+      var allE = readAll(ss, TABS.UJIAN);
+      var allA = readAll(ss, TABS.PENGERJAAN);
+      var allR = readAll(ss, TABS.PERMINTAAN);
+      var allC = readAll(ss, TABS.KATEGORI);
+      var allAud = readAll(ss, TABS.AKTIVITAS).reverse();
+      var weekAgo = Date.now() - 7 * 86400000;
+      var nonAdmin = users.filter(function (u) { return u.role !== 'super_admin'; });
+      var byDay = {};
+      for (var d = 6; d >= 0; d--) {
+        var dk = wibDayKey(new Date(Date.now() - d * 86400000).toISOString());
+        byDay[dk] = 0;
+      }
+      for (var ai = 0; ai < allA.length; ai++) {
+        var ak = wibDayKey(allA[ai].started_at);
+        if (ak in byDay) byDay[ak]++;
+      }
+      return {
+        counts: {
+          users: nonAdmin.length,
+          premium: nonAdmin.filter(function (u) { return effectivePlan(u) === 'premium'; }).length,
+          active_users: users.filter(function (u) { return u.last_login_at && new Date(u.last_login_at).getTime() >= weekAgo; }).length,
+          questions: allQ.length,
+          published: allQ.filter(function (q) { return q.status === 'terbit'; }).length,
+          exams: allE.length,
+          finished: allA.filter(function (a) { return a.status === 'selesai'; }).length,
+          running: allA.filter(function (a) { return a.status === 'berlangsung'; }).length,
+          pending_requests: allR.filter(function (r) { return r.status === 'menunggu'; }).length,
+        },
+        usage: Object.keys(byDay).map(function (k) { return { day: k.slice(5), total: byDay[k] }; }),
+        byCategory: allC.map(function (c) {
+          return {
+            code: c.code,
+            published: allQ.filter(function (q) { return q.category_id === c.id && q.status === 'terbit'; }).length,
+            total: allQ.filter(function (q) { return q.category_id === c.id; }).length,
+          };
+        }),
+        recent: allAud.slice(0, 8).map(function (a) {
+          return { id: a.id, name: a.name, action: a.action, detail: safeJson(a.detail_json, {}), created_at: a.created_at };
+        }),
+      };
+    }
+
+    // Upload media ke Drive
+    if (method === 'POST' && path === '/admin/media') {
+      if (!body.data) throw apiError(400, 'Data gambar kosong.');
+      var purpose = String(body.purpose || 'soal');
+      var subName = purpose === 'pembahasan' ? 'Gambar_Pembahasan' : (purpose === 'opsi' ? 'Gambar_Jawaban' : 'Gambar_Soal');
+      var target = ensureSubfolder(ensureSubfolder(getRootFolder(), 'Jlallah'), subName);
+      var imgBytes = Utilities.base64Decode(String(body.data));
+      var fileName = (String(body.name || 'gambar').replace(/[^a-zA-Z0-9_-]/g, '_')) + '_' + Date.now() + '.png';
+      var fCreated = target.createFile(Utilities.newBlob(imgBytes, 'image/png', fileName));
+      return { id: fCreated.getId() };
+    }
+
+    // Bank soal
+    if (method === 'GET' && path === '/admin/questions') {
+      var catsQ = readAll(ss, TABS.KATEGORI);
+      var subsQ = readAll(ss, TABS.SUBKATEGORI);
+      var cCode = {}, sName = {};
+      for (var c4 = 0; c4 < catsQ.length; c4++) cCode[catsQ[c4].id] = catsQ[c4].code;
+      for (var s4 = 0; s4 < subsQ.length; s4++) sName[subsQ[s4].id] = subsQ[s4].name;
+      var qStr = String(query.q || '').toLowerCase();
+      var fCat = query.category || '';
+      var fSub = query.subcategory || '';
+      var fSt = query.status || '';
+      var pg = Math.max(1, asNum(query.page, 1));
+      var lim = Math.min(100, Math.max(1, asNum(query.limit, 25)));
+      var allQs = readAll(ss, TABS.SOAL).reverse().filter(function (q) {
+        if (fCat && q.category_id !== fCat) return false;
+        if (fSub && q.subcategory_id !== fSub) return false;
+        if (fSt && q.status !== fSt) return false;
+        if (qStr && (String(q.body) + ' ' + String(q.code)).toLowerCase().indexOf(qStr) === -1) return false;
+        return true;
+      }).map(function (q) {
+        return {
+          id: q.id, code: q.code, body: q.body, status: q.status, difficulty: q.difficulty,
+          category_code: cCode[q.category_id] || '-', subcategory_name: sName[q.subcategory_id] || '-',
+          created_at: q.created_at,
+        };
+      });
+      return { items: allQs.slice((pg - 1) * lim, pg * lim), total: allQs.length, page: pg, pages: Math.max(1, Math.ceil(allQs.length / lim)), limit: lim };
+    }
+    if (method === 'POST' && path === '/admin/questions') {
+      var newQ = buildQuestionFromDraft(ss, body.draft || body, null);
+      appendObj(ss, TABS.SOAL, newQ);
+      addAudit(ss, me, 'soal.tambah', { code: newQ.code });
+      return { id: newQ.id, code: newQ.code };
+    }
+    if (method === 'POST' && path === '/admin/questions/bulk') {
+      var ids = body.ids || [];
+      var bAct = body.action;
+      var qRows = readAll(ss, TABS.SOAL);
+      if (bAct === 'hapus') {
+        var delNums = [];
+        for (var di = 0; di < qRows.length; di++) if (ids.indexOf(qRows[di].id) !== -1) delNums.push(qRows[di]._row);
+        deleteRows(ss, TABS.SOAL, delNums);
+      } else if (bAct === 'terbit' || bAct === 'draf') {
+        for (var ui2 = 0; ui2 < qRows.length; ui2++) {
+          if (ids.indexOf(qRows[ui2].id) !== -1) {
+            qRows[ui2].status = bAct;
+            qRows[ui2].updated_at = nowIso();
+            updateRow(ss, TABS.SOAL, qRows[ui2]._row, qRows[ui2]);
+          }
+        }
+      }
+      addAudit(ss, me, 'soal.massal.' + bAct, { jumlah: ids.length });
+      return { ok: true };
+    }
+    var mQId = path.match(/^\/admin\/questions\/([^/]+)$/);
+    if (mQId) {
+      var qTarget = readAll(ss, TABS.SOAL).filter(function (q) { return q.id === mQId[1]; })[0];
+      if (!qTarget) throw apiError(404, 'Soal tidak ditemukan.');
+      if (method === 'GET') {
+        var catObjQ = readAll(ss, TABS.KATEGORI).filter(function (c) { return c.id === qTarget.category_id; })[0];
+        var subObjQ = readAll(ss, TABS.SUBKATEGORI).filter(function (s) { return s.id === qTarget.subcategory_id; })[0];
+        return {
+          id: qTarget.id, code: qTarget.code,
+          category: catObjQ ? catObjQ.code : '', subcategory: subObjQ ? subObjQ.name : '',
+          type: qTarget.type, body: qTarget.body,
+          options: safeJson(qTarget.options_json, []),
+          answer: qTarget.answer, explanation: qTarget.explanation,
+          questionMedia: safeJson(qTarget.question_media_json, []),
+          explanationMedia: safeJson(qTarget.explanation_media_json, []),
+          difficulty: qTarget.difficulty, status: qTarget.status,
+        };
+      }
+      if (method === 'PUT') {
+        var updatedQ = buildQuestionFromDraft(ss, body.draft || body, qTarget);
+        updateRow(ss, TABS.SOAL, qTarget._row, updatedQ);
+        addAudit(ss, me, 'soal.ubah', { code: updatedQ.code });
+        return { id: updatedQ.id };
+      }
+      if (method === 'DELETE') {
+        deleteRows(ss, TABS.SOAL, [qTarget._row]);
+        addAudit(ss, me, 'soal.massal.hapus', { jumlah: 1 });
+        return { ok: true };
+      }
+    }
+
+    // Import Excel / Word
+    if (method === 'POST' && path === '/admin/import/check') {
+      var curQ = readAll(ss, TABS.SOAL);
+      var usedCodes = {}, usedHashes = {};
+      for (var ic = 0; ic < curQ.length; ic++) {
+        usedCodes[String(curQ[ic].code).toUpperCase()] = true;
+        usedHashes[String(curQ[ic].sidik)] = curQ[ic].code;
+      }
+      var checkItems = (body.items || []).map(function (d) {
+        var cUp = String(d.code || '').trim().toUpperCase();
+        var h = sha256(String(d.category || '').toLowerCase() + '|' + String(d.body || '').toLowerCase().trim());
+        return { hash: h, codeUsed: !!usedCodes[cUp], duplicate: usedHashes[h] || null };
+      });
+      return { items: checkItems };
+    }
+    if (method === 'POST' && path === '/admin/import/save') {
+      var listImp = body.items || [];
+      for (var ii3 = 0; ii3 < listImp.length; ii3++) {
+        var built = buildQuestionFromDraft(ss, listImp[ii3], null);
+        appendObj(ss, TABS.SOAL, built);
+      }
+      addAudit(ss, me, 'import.konfirmasi', { berkas: body.filename || 'import', jumlah: listImp.length });
+      return { count: listImp.length };
+    }
+
+    // Kategori & Subkategori
+    if (method === 'POST' && path === '/admin/categories') {
+      var cNew = {
+        id: uid('cat'), code: String(body.code || '').trim().toUpperCase(),
+        name: String(body.name || '').trim(), description: String(body.description || ''),
+        scoring_type: String(body.scoring_type || 'benar_salah'),
+        sort_order: readAll(ss, TABS.KATEGORI).length + 1,
+      };
+      appendObj(ss, TABS.KATEGORI, cNew);
+      addAudit(ss, me, 'kategori.tambah', { code: cNew.code });
+      return cNew;
+    }
+    var mCatSub = path.match(/^\/admin\/categories\/([^/]+)\/subcategories$/);
+    if (method === 'POST' && mCatSub) {
+      var sNew = { id: uid('sub'), category_id: mCatSub[1], name: String(body.name || '').trim(), sort_order: readAll(ss, TABS.SUBKATEGORI).length + 1 };
+      appendObj(ss, TABS.SUBKATEGORI, sNew);
+      addAudit(ss, me, 'subkategori.tambah', { name: sNew.name });
+      return sNew;
+    }
+    var mCatId = path.match(/^\/admin\/categories\/([^/]+)$/);
+    if (mCatId) {
+      var cRow = readAll(ss, TABS.KATEGORI).filter(function (c) { return c.id === mCatId[1]; })[0];
+      if (!cRow) throw apiError(404, 'Kategori tidak ditemukan.');
+      if (method === 'PUT') {
+        cRow.code = String(body.code || cRow.code).trim().toUpperCase();
+        cRow.name = String(body.name || cRow.name).trim();
+        cRow.description = String(body.description || '');
+        cRow.scoring_type = String(body.scoring_type || cRow.scoring_type);
+        updateRow(ss, TABS.KATEGORI, cRow._row, cRow);
+        addAudit(ss, me, 'kategori.ubah', { code: cRow.code });
+        return cRow;
+      }
+      if (method === 'DELETE') {
+        deleteRows(ss, TABS.KATEGORI, [cRow._row]);
+        addAudit(ss, me, 'kategori.hapus', { code: cRow.code });
+        return { ok: true };
+      }
+    }
+    var mSubId = path.match(/^\/admin\/subcategories\/([^/]+)$/);
+    if (mSubId) {
+      var sRow = readAll(ss, TABS.SUBKATEGORI).filter(function (s) { return s.id === mSubId[1]; })[0];
+      if (!sRow) throw apiError(404, 'Subkategori tidak ditemukan.');
+      if (method === 'PUT') {
+        sRow.name = String(body.name || sRow.name).trim();
+        updateRow(ss, TABS.SUBKATEGORI, sRow._row, sRow);
+        return sRow;
+      }
+      if (method === 'DELETE') {
+        deleteRows(ss, TABS.SUBKATEGORI, [sRow._row]);
+        addAudit(ss, me, 'subkategori.hapus', { name: sRow.name });
+        return { ok: true };
+      }
+    }
+
+    // Ujian
+    if (method === 'GET' && path === '/admin/exams') {
+      var exList = readAll(ss, TABS.UJIAN).reverse();
+      var attsAll = readAll(ss, TABS.PENGERJAAN);
+      var pubAll = readAll(ss, TABS.SOAL).filter(function (q) { return q.status === 'terbit'; });
+      return {
+        items: exList.map(function (e) {
+          var secs = safeJson(e.sections_json, []);
+          var mids = safeJson(e.manual_ids_json, []);
+          var shrt = [];
+          if (e.pick_mode !== 'manual') {
+            for (var si = 0; si < secs.length; si++) {
+              var hv = pubAll.filter(function (q) { return q.category_id === secs[si].category_id; }).length;
+              if (hv < secs[si].count) shrt.push({ code: secs[si].code, have: hv, need: secs[si].count });
+            }
+          }
+          return {
+            id: e.id, title: e.title, status: e.status, pick_mode: e.pick_mode,
+            manual_count: mids.length, duration_minutes: asNum(e.duration_minutes, 100),
+            sections: secs, shortage: shrt,
+            attempts: attsAll.filter(function (a) { return a.exam_id === e.id; }).length,
+          };
+        }),
+      };
+    }
+    if (method === 'POST' && path === '/admin/exams') {
+      var eNew = {
+        id: uid('exm'), title: String(body.title || 'Simulasi Baru'), description: String(body.description || ''),
+        duration_minutes: asNum(body.duration_minutes, 100), status: String(body.status || 'draf'),
+        pick_mode: String(body.pick_mode || 'acak'), shuffle_questions: !!body.shuffle_questions,
+        shuffle_options: !!body.shuffle_options, allow_resume: body.allow_resume !== false,
+        max_attempts: asNum(body.max_attempts, 0), review_mode: String(body.review_mode || 'langsung'),
+        opens_at: body.opens_at || '', closes_at: body.closes_at || '',
+        sections_json: JSON.stringify(body.sections || []),
+        manual_ids_json: JSON.stringify(body.questionIds || []),
+        created_at: nowIso(),
+      };
+      appendObj(ss, TABS.UJIAN, eNew);
+      addAudit(ss, me, 'ujian.tambah', { judul: eNew.title });
+      return { id: eNew.id };
+    }
+    var mExId = path.match(/^\/admin\/exams\/([^/]+)$/);
+    if (mExId) {
+      var exRow = readAll(ss, TABS.UJIAN).filter(function (e) { return e.id === mExId[1]; })[0];
+      if (!exRow) throw apiError(404, 'Ujian tidak ditemukan.');
+      if (method === 'GET') {
+        return {
+          id: exRow.id, title: exRow.title, description: exRow.description,
+          duration_minutes: asNum(exRow.duration_minutes, 100), status: exRow.status,
+          pick_mode: exRow.pick_mode, shuffle_questions: asBool(exRow.shuffle_questions),
+          shuffle_options: asBool(exRow.shuffle_options), allow_resume: asBool(exRow.allow_resume),
+          max_attempts: asNum(exRow.max_attempts, 0), review_mode: exRow.review_mode || 'langsung',
+          opens_at: exRow.opens_at || null, closes_at: exRow.closes_at || null,
+          sections: safeJson(exRow.sections_json, []), questionIds: safeJson(exRow.manual_ids_json, []),
+        };
+      }
+      if (method === 'PUT') {
+        exRow.title = String(body.title || exRow.title);
+        exRow.description = String(body.description || '');
+        exRow.duration_minutes = asNum(body.duration_minutes, 100);
+        exRow.status = String(body.status || exRow.status);
+        exRow.pick_mode = String(body.pick_mode || 'acak');
+        exRow.shuffle_questions = !!body.shuffle_questions;
+        exRow.shuffle_options = !!body.shuffle_options;
+        exRow.allow_resume = body.allow_resume !== false;
+        exRow.max_attempts = asNum(body.max_attempts, 0);
+        exRow.review_mode = String(body.review_mode || 'langsung');
+        exRow.opens_at = body.opens_at || '';
+        exRow.closes_at = body.closes_at || '';
+        exRow.sections_json = JSON.stringify(body.sections || []);
+        exRow.manual_ids_json = JSON.stringify(body.questionIds || []);
+        updateRow(ss, TABS.UJIAN, exRow._row, exRow);
+        addAudit(ss, me, 'ujian.ubah', { judul: exRow.title });
+        return { id: exRow.id };
+      }
+      if (method === 'DELETE') {
+        deleteRows(ss, TABS.UJIAN, [exRow._row]);
+        addAudit(ss, me, 'ujian.hapus', { judul: exRow.title });
+        return { ok: true };
+      }
+    }
+
+    // Pengguna
+    if (method === 'GET' && path === '/admin/users') {
+      var uq = String(query.q || '').toLowerCase();
+      var uList = users.filter(function (u) {
+        return !uq || (String(u.name) + ' ' + String(u.email)).toLowerCase().indexOf(uq) !== -1;
+      }).map(function (u) {
+        return {
+          id: u.id, name: u.name, email: u.email, role: u.role,
+          is_active: asBool(u.is_active), plan: effectivePlan(u),
+          premium_until: u.premium_until || null, last_login_at: u.last_login_at || null, created_at: u.created_at,
+        };
+      });
+      return { items: uList, total: uList.length, page: 1, pages: 1, limit: 100 };
+    }
+    if (method === 'POST' && path === '/admin/users') {
+      var nuEmail = String(body.email || '').trim().toLowerCase();
+      if (!nuEmail || !body.name || !body.password) throw apiError(400, 'Nama, email, dan sandi wajib diisi.');
+      if (users.some(function (u) { return String(u.email).toLowerCase() === nuEmail; })) throw apiError(409, 'Email sudah terdaftar.');
+      var nuSalt = uid('salt');
+      var nuObj = {
+        id: uid('usr'), name: String(body.name).trim(), email: nuEmail,
+        password_hash: hashStoredPassword(nuSalt, body.password), salt: nuSalt,
+        role: body.role === 'super_admin' ? 'super_admin' : 'user',
+        is_active: body.is_active !== false, plan: 'free', premium_until: '',
+        reset_at: '', last_login_at: '', created_at: nowIso(),
+      };
+      appendObj(ss, TABS.PENGGUNA, nuObj);
+      addAudit(ss, me, 'pengguna.tambah', { email: nuEmail });
+      return { id: nuObj.id };
+    }
+    var mUAct = path.match(/^\/admin\/users\/([^/]+)(?:\/(access|stats|premium|free|reset-limits))?$/);
+    if (mUAct) {
+      var tU = users.filter(function (u) { return u.id === mUAct[1]; })[0];
+      if (!tU) throw apiError(404, 'Pengguna tidak ditemukan.');
+      var uSub = mUAct[2] || '';
+      if (method === 'PATCH' && !uSub) {
+        if (body.name) tU.name = String(body.name).trim();
+        if (typeof body.is_active === 'boolean') tU.is_active = body.is_active;
+        if (body.role) tU.role = body.role === 'super_admin' ? 'super_admin' : 'user';
+        if (body.password) {
+          tU.salt = uid('salt');
+          tU.password_hash = hashStoredPassword(tU.salt, body.password);
+        }
+        updateRow(ss, TABS.PENGGUNA, tU._row, tU);
+        addAudit(ss, me, 'pengguna.ubah', { email: tU.email });
+        return { ok: true };
+      }
+      if (method === 'GET' && uSub === 'access') return { access: computeAccess(ss, tU) };
+      if (method === 'GET' && uSub === 'stats') return computeStats(ss, tU.id);
+      if (method === 'POST' && uSub === 'premium') {
+        var days = Math.max(1, asNum(body.days, 30));
+        var baseTime = (tU.premium_until && new Date(tU.premium_until).getTime() > Date.now()) ? new Date(tU.premium_until).getTime() : Date.now();
+        tU.plan = 'premium';
+        tU.premium_until = new Date(baseTime + days * 86400000).toISOString();
+        updateRow(ss, TABS.PENGGUNA, tU._row, tU);
+        addAudit(ss, me, 'pengguna.premium', { email: tU.email, hari: days });
+        return { ok: true };
+      }
+      if (method === 'POST' && uSub === 'free') {
+        tU.plan = 'free'; tU.premium_until = '';
+        updateRow(ss, TABS.PENGGUNA, tU._row, tU);
+        addAudit(ss, me, 'pengguna.free', { email: tU.email });
+        return { ok: true };
+      }
+      if (method === 'POST' && uSub === 'reset-limits') {
+        tU.reset_at = nowIso();
+        updateRow(ss, TABS.PENGGUNA, tU._row, tU);
+        addAudit(ss, me, 'pengguna.reset_batas', { email: tU.email });
+        return { ok: true };
+      }
+    }
+
+    // Hasil ujian admin
+    if (method === 'GET' && path === '/admin/results') {
+      var rq = String(query.q || '').toLowerCase();
+      var rPg = Math.max(1, asNum(query.page, 1));
+      var uById = {};
+      for (var ui3 = 0; ui3 < users.length; ui3++) uById[users[ui3].id] = users[ui3];
+      var resAll = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.status === 'selesai'; }).reverse().map(function (a) {
+        var ow = uById[a.user_id] || { name: 'Peserta', email: '-' };
+        var p = safeJson(a.payload_json, {});
+        return {
+          id: a.id, name: ow.name, email: ow.email, title: a.title,
+          total_score: asNum(a.total_score, 0), max_score: asNum(a.max_score, 0),
+          passed: a.passed === '' ? null : asBool(a.passed),
+          sections: p.sections || [], duration_ms: asNum(a.duration_ms, 0), finished_at: a.finished_at,
+        };
+      }).filter(function (x) {
+        return !rq || (String(x.name) + ' ' + String(x.email) + ' ' + String(x.title)).toLowerCase().indexOf(rq) !== -1;
+      });
+      return { items: resAll.slice((rPg - 1) * 20, rPg * 20), total: resAll.length, page: rPg, pages: Math.max(1, Math.ceil(resAll.length / 20)), limit: 20 };
+    }
+    var mResId = path.match(/^\/admin\/results\/([^/]+)$/);
+    if (method === 'GET' && mResId) {
+      var attA = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.id === mResId[1]; })[0];
+      if (!attA) throw apiError(404, 'Hasil tidak ditemukan.');
+      var pA = safeJson(attA.payload_json, {});
+      var owA = users.filter(function (u) { return u.id === attA.user_id; })[0] || { name: 'Peserta', email: '-' };
+      return {
+        id: attA.id, user: { name: owA.name, email: owA.email }, title: attA.title, mode: attA.mode, examId: attA.exam_id || null,
+        finishedAt: attA.finished_at, finishReason: attA.finish_reason || 'selesai',
+        totalScore: asNum(attA.total_score, 0), maxScore: asNum(attA.max_score, 0),
+        passed: attA.passed === '' ? null : asBool(attA.passed),
+        correct: asNum(attA.correct, 0), wrong: asNum(attA.wrong, 0), empty: asNum(attA.empty, 0),
+        answered: asNum(pA.answered, asNum(attA.total_questions, 0) - asNum(attA.empty, 0)),
+        totalQuestions: asNum(attA.total_questions, 0), durationMs: asNum(attA.duration_ms, 0),
+        durationMinutes: asNum(attA.duration_minutes, 0) || null, avgTimeMs: asNum(pA.avgTimeMs, 0),
+        fastest: pA.fastest || null, slowest: pA.slowest || null,
+        sections: pA.sections || [], peta: pA.peta || [], review: { open: true }, recommendations: [],
+      };
+    }
+
+    // Learning Configuration
+    if (method === 'GET' && path === '/admin/learning-config') {
+      return getLearningConfig(ss);
+    }
+    if (method === 'PUT' && path === '/admin/learning-config') {
+      setSetting(ss, 'learning_config', body);
+      addAudit(ss, me, 'konfigurasi.belajar', {});
+      return body;
+    }
+
+    // Permintaan langganan
+    if (method === 'GET' && path === '/admin/subscription-requests') {
+      var stF = query.status || 'menunggu';
+      var listReq = readAll(ss, TABS.PERMINTAAN).reverse().filter(function (r) { return stF === 'semua' || r.status === stF; });
+      return { items: listReq, total: listReq.length, page: 1, pages: 1, limit: 50 };
+    }
+    var mReqSub = path.match(/^\/admin\/subscription-requests\/([^/]+)\/(proof|approve|reject)$/);
+    if (mReqSub) {
+      var rqRow = readAll(ss, TABS.PERMINTAAN).filter(function (r) { return r.id === mReqSub[1]; })[0];
+      if (!rqRow) throw apiError(404, 'Permintaan tidak ditemukan.');
+      if (method === 'GET' && mReqSub[2] === 'proof') {
+        if (!rqRow.proof_id) throw apiError(404, 'Bukti transfer tidak tersedia.');
+        var pfFile = DriveApp.getFileById(rqRow.proof_id).getBlob();
+        return { mime: pfFile.getContentType(), data: Utilities.base64Encode(pfFile.getBytes()) };
+      }
+      if (method === 'POST' && mReqSub[2] === 'approve') {
+        rqRow.status = 'disetujui'; rqRow.note = String(body.note || ''); rqRow.reviewed_at = nowIso();
+        updateRow(ss, TABS.PERMINTAAN, rqRow._row, rqRow);
+        var uRec = users.filter(function (u) { return u.id === rqRow.user_id; })[0];
+        if (uRec) {
+          var bt = (uRec.premium_until && new Date(uRec.premium_until).getTime() > Date.now()) ? new Date(uRec.premium_until).getTime() : Date.now();
+          uRec.plan = 'premium';
+          uRec.premium_until = new Date(bt + asNum(rqRow.days, 30) * 86400000).toISOString();
+          updateRow(ss, TABS.PENGGUNA, uRec._row, uRec);
+        }
+        addAudit(ss, me, 'langganan.setujui', { email: rqRow.email, hari: asNum(rqRow.days, 30) });
+        return { ok: true };
+      }
+      if (method === 'POST' && mReqSub[2] === 'reject') {
+        rqRow.status = 'ditolak'; rqRow.note = String(body.note || ''); rqRow.reviewed_at = nowIso();
+        updateRow(ss, TABS.PERMINTAAN, rqRow._row, rqRow);
+        addAudit(ss, me, 'langganan.tolak', { email: rqRow.email });
+        return { ok: true };
+      }
+    }
+
+    // Penyimpanan & Backup
+    if (method === 'GET' && path === '/admin/storage') {
+      var rootF = getRootFolder();
+      var ssFile = DriveApp.getFileById(ss.getId());
+      var sheetPublic = false, folderPublic = false;
+      try {
+        var sa = ssFile.getSharingAccess();
+        sheetPublic = sa === DriveApp.Access.ANYONE || sa === DriveApp.Access.ANYONE_WITH_LINK;
+      } catch (e1) {}
+      try {
+        var fa = rootF.getSharingAccess();
+        folderPublic = fa === DriveApp.Access.ANYONE || fa === DriveApp.Access.ANYONE_WITH_LINK;
+      } catch (e2) {}
+      var backups = [];
+      try {
+        var bf = ensureSubfolder(ensureSubfolder(rootF, 'Jlallah'), 'Backup');
+        var it = bf.getFiles();
+        while (it.hasNext()) {
+          var bfile = it.next();
+          backups.push({ name: bfile.getName(), url: bfile.getUrl(), at: bfile.getDateCreated().toISOString() });
+        }
+        backups.sort(function (a, b) { return b.at.localeCompare(a.at); });
+      } catch (e3) {}
+      var tabNames = [TABS.PENGGUNA, TABS.KATEGORI, TABS.SUBKATEGORI, TABS.SOAL, TABS.UJIAN, TABS.PENGERJAAN, TABS.PERMINTAAN, TABS.AKTIVITAS];
+      return {
+        sheetName: ss.getName(), sheetUrl: ss.getUrl(),
+        folderName: rootF.getName(), folderUrl: rootF.getUrl(),
+        sheetPublic: sheetPublic, folderPublic: folderPublic,
+        backups: backups.slice(0, 14),
+        rows: tabNames.map(function (tn) { return { name: tn, rows: readAll(ss, tn).length }; }),
+      };
+    }
+    if (method === 'POST' && path === '/admin/storage/backup') {
+      var bfDir = ensureSubfolder(ensureSubfolder(getRootFolder(), 'Jlallah'), 'Backup');
+      var copyName = ss.getName() + '_Backup_' + nowIso().slice(0, 16).replace(/[:T]/g, '-');
+      DriveApp.getFileById(ss.getId()).makeCopy(copyName, bfDir);
+      addAudit(ss, me, 'backup.drive', { berkas: copyName });
+      return { ok: true };
+    }
+    if (method === 'POST' && path === '/admin/storage/reload') {
+      var qsRel = readAll(ss, TABS.SOAL);
+      var masalah = [];
+      for (var ri = 0; ri < qsRel.length; ri++) {
+        var r = qsRel[ri];
+        var changed = false;
+        if (!r.id) { r.id = uid('q'); changed = true; }
+        if (!r.sidik && r.body) { r.sidik = sha256(String(r.category_id) + '|' + String(r.body).toLowerCase().trim()); changed = true; }
+        if (changed) updateRow(ss, TABS.SOAL, r._row, r);
+      }
+      addAudit(ss, me, 'data.muat_ulang', { jumlah: qsRel.length });
+      return { masalah: masalah };
+    }
+
+    // Aktivitas & Pengaturan
+    if (method === 'GET' && path === '/admin/audit') {
+      var aPg = Math.max(1, asNum(query.page, 1));
+      var aAll = readAll(ss, TABS.AKTIVITAS).reverse().map(function (a) {
+        return { id: a.id, name: a.name, action: a.action, detail: safeJson(a.detail_json, {}), created_at: a.created_at };
+      });
+      return { items: aAll.slice((aPg - 1) * 30, aPg * 30), total: aAll.length, page: aPg, pages: Math.max(1, Math.ceil(aAll.length / 30)), limit: 30 };
+    }
+    if (method === 'GET' && path === '/admin/settings') {
+      return { registration_open: !!getSetting(ss, 'registration_open', true) };
+    }
+    if (method === 'PUT' && path === '/admin/settings') {
+      setSetting(ss, 'registration_open', !!body.registration_open);
+      addAudit(ss, me, 'pengaturan.ubah', {});
+      return { registration_open: !!body.registration_open };
+    }
+  }
+
+  throw apiError(404, 'Endpoint tidak ditemukan: ' + method + ' ' + path);
 }
