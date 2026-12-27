@@ -136,6 +136,13 @@ function hashStoredPassword(salt, clientPasswordHash) {
 
 function getSS() {
   if (_cachedSS) return _cachedSS;
+  try {
+    var active = SpreadsheetApp.getActiveSpreadsheet();
+    if (active) {
+      _cachedSS = active;
+      return _cachedSS;
+    }
+  } catch (e) {}
   if (SHEET_ID && String(SHEET_ID).trim()) {
     _cachedSS = SpreadsheetApp.openById(String(SHEET_ID).trim());
     return _cachedSS;
@@ -149,7 +156,7 @@ function getSS() {
       return _cachedSS;
     }
   }
-  throw new Error('SHEET_ID belum diisi dan Jlallah_Database tidak ditemukan.');
+  throw new Error('Spreadsheet tidak ditemukan. Pastikan SHEET_ID benar.');
 }
 
 function getRootFolder() {
@@ -322,26 +329,31 @@ function defaultLearningConfig() {
 }
 
 function pasang() {
+  clearRequestCache();
   var ss = getSS();
   var tabKeys = Object.keys(TABS);
   for (var i = 0; i < tabKeys.length; i++) {
     getSheet(ss, TABS[tabKeys[i]]);
   }
 
-  // Pastikan folder media & backup tersedia di Google Drive
-  var root = getRootFolder();
-  var sub = ensureSubfolder(root, 'Jlallah');
-  ensureSubfolder(sub, 'Gambar_Soal');
-  ensureSubfolder(sub, 'Gambar_Jawaban');
-  ensureSubfolder(sub, 'Gambar_Pembahasan');
-  ensureSubfolder(sub, 'Bukti_Transfer');
-  ensureSubfolder(sub, 'Backup');
+  // Pastikan folder media & backup tersedia di Google Drive (tidak memblokir pemasangan Sheet bila gagal)
+  try {
+    var root = getRootFolder();
+    var sub = ensureSubfolder(root, 'Jlallah');
+    ensureSubfolder(sub, 'Gambar_Soal');
+    ensureSubfolder(sub, 'Gambar_Jawaban');
+    ensureSubfolder(sub, 'Gambar_Pembahasan');
+    ensureSubfolder(sub, 'Bukti_Transfer');
+    ensureSubfolder(sub, 'Backup');
+  } catch (driveErr) {
+    Logger.log('Peringatan folder Drive (dilewati): ' + driveErr);
+  }
 
   // Seed kategori & subkategori awal bila masih kosong
   if (readAll(ss, TABS.KATEGORI).length === 0) {
     var cats = [
       { id: 'cat-twk', code: 'TWK', name: 'Tes Wawasan Kebangsaan', description: 'Nasionalisme, integritas, bela negara, pilar negara, dan bahasa Indonesia.', scoring_type: 'benar_salah', sort_order: 1 },
-      { id: 'cat-tiu', code: 'TIU', name: 'Tes Intelegensi Umum', description: 'Kemampuan verbal, numerik, dan penalaran logis.', scoring_type: 'benar_salah', sort_order: 2 },
+      { id: 'cat-tiu', code: 'TIU', name: 'Tes Intelegensia Umum', description: 'Kemampuan verbal, numerik, dan penalaran logis.', scoring_type: 'benar_salah', sort_order: 2 },
       { id: 'cat-tkp', code: 'TKP', name: 'Tes Karakteristik Pribadi', description: 'Pelayanan publik, jejaring kerja, sosial budaya, TIK, dan profesionalisme.', scoring_type: 'bobot', sort_order: 3 },
     ];
     for (var c = 0; c < cats.length; c++) appendObj(ss, TABS.KATEGORI, cats[c]);
@@ -350,33 +362,53 @@ function pasang() {
       { id: 'sub-twk-1', category_id: 'cat-twk', name: 'Pilar Negara', sort_order: 1 },
       { id: 'sub-twk-2', category_id: 'cat-twk', name: 'Bahasa Indonesia', sort_order: 2 },
       { id: 'sub-twk-3', category_id: 'cat-twk', name: 'Nasionalisme & Bela Negara', sort_order: 3 },
+      { id: 'sub-twk-4', category_id: 'cat-twk', name: 'Integritas', sort_order: 4 },
       { id: 'sub-tiu-1', category_id: 'cat-tiu', name: 'Deret & Numerik', sort_order: 1 },
-      { id: 'sub-tiu-2', category_id: 'cat-tiu', name: 'Analogi & Silogisme', sort_order: 2 },
+      { id: 'sub-tiu-2', category_id: 'cat-tiu', name: 'Analogi & Verbal', sort_order: 2 },
+      { id: 'sub-tiu-3', category_id: 'cat-tiu', name: 'Silogisme & Penalaran Logis', sort_order: 3 },
       { id: 'sub-tkp-1', category_id: 'cat-tkp', name: 'Pelayanan Publik', sort_order: 1 },
       { id: 'sub-tkp-2', category_id: 'cat-tkp', name: 'Profesionalisme', sort_order: 2 },
+      { id: 'sub-tkp-3', category_id: 'cat-tkp', name: 'Jejaring & Sosial Budaya', sort_order: 3 },
     ];
     for (var s = 0; s < subs.length; s++) appendObj(ss, TABS.SUBKATEGORI, subs[s]);
   }
 
-  // Seed soal contoh awal bila masih kosong
+  // Seed 30 soal bank soal awal bila masih kosong
   if (readAll(ss, TABS.SOAL).length === 0) {
     var now = nowIso();
     var seedQ = [
-      ['TWK-001', 'cat-twk', 'sub-twk-1', 'Pasal dalam UUD 1945 yang mengatur bahwa negara berdasar atas Ketuhanan Yang Maha Esa adalah ...', ['Pasal 28 ayat (1)', 'Pasal 29 ayat (1)', 'Pasal 30 ayat (1)', 'Pasal 31 ayat (1)', 'Pasal 33 ayat (1)'], 'B', null, 'Pasal 29 ayat (1) UUD 1945 menegaskan bahwa Negara berdasar atas Ketuhanan Yang Maha Esa.'],
-      ['TWK-002', 'cat-twk', 'sub-twk-3', 'Hari Kebangkitan Nasional diperingati setiap tanggal ...', ['1 Juni', '20 Mei', '28 Oktober', '10 November', '17 Agustus'], 'B', null, 'Berdirinya Boedi Oetomo pada 20 Mei 1908 diperingati sebagai Hari Kebangkitan Nasional.'],
-      ['TWK-003', 'cat-twk', 'sub-twk-2', 'Penulisan kata baku sesuai KBBI di bawah ini adalah ...', ['praktek', 'analisa', 'apotik', 'praktik', 'resiko'], 'D', null, 'Bentuk baku menurut KBBI adalah praktik, analisis, apotek, dan risiko.'],
-      ['TWK-004', 'cat-twk', 'sub-twk-1', 'Semboyan Bhinneka Tunggal Ika berasal dari kitab ...', ['Negarakertagama', 'Sutasoma', 'Pararaton', 'Arjunawiwaha', 'Bharatayuddha'], 'B', null, 'Bhinneka Tunggal Ika dikutip dari Kakawin Sutasoma karya Mpu Tantular.'],
-      ['TWK-005', 'cat-twk', 'sub-twk-3', 'Sumpah Pemuda diikrarkan pada Kongres Pemuda II tanggal ...', ['20 Mei 1908', '28 Oktober 1928', '1 Juni 1945', '18 Agustus 1945', '10 November 1945'], 'B', null, 'Kongres Pemuda II menghasilkan ikrar Sumpah Pemuda pada 28 Oktober 1928.'],
-      ['TIU-001', 'cat-tiu', 'sub-tiu-1', '4, 9, 16, 25, 36, ... Bilangan berikutnya adalah ...', ['42', '45', '48', '49', '54'], 'D', null, 'Pola bilangan kuadrat berurutan: 2^2, 3^2, 4^2, 5^2, 6^2, maka selanjutnya 7^2 = 49.'],
-      ['TIU-002', 'cat-tiu', 'sub-tiu-1', '15% dari 240 adalah ...', ['24', '30', '36', '40', '42'], 'C', null, '15/100 x 240 = 0,15 x 240 = 36.'],
-      ['TIU-003', 'cat-tiu', 'sub-tiu-2', 'DOKTER : PASIEN = GURU : ...', ['Sekolah', 'Buku', 'Murid', 'Kelas', 'Ujian'], 'C', null, 'Dokter melayani Pasien, Guru mendidik Murid.'],
-      ['TIU-004', 'cat-tiu', 'sub-tiu-1', 'Jika 3x + 7 = 28, maka nilai 2x - 1 adalah ...', ['11', '13', '14', '15', '17'], 'B', null, '3x = 21 sehingga x = 7, maka 2(7) - 1 = 13.'],
-      ['TIU-005', 'cat-tiu', 'sub-tiu-1', 'Sebuah mobil menempuh 180 km dalam 3 jam. Dengan kecepatan sama, jarak dalam 5 jam adalah ...', ['240 km', '270 km', '300 km', '320 km', '360 km'], 'C', null, 'Kecepatan = 60 km/jam. Dalam 5 jam = 60 x 5 = 300 km.'],
-      ['TKP-001', 'cat-tkp', 'sub-tkp-1', 'Saat jam istirahat, warga lanjut usia datang mengurus dokumen mendesak dari desa jauh. Sikap Anda ...', ['Meminta menunggu tanpa penjelasan.', 'Menyarankan datang besok pagi.', 'Meminta rekan lain menggantikan.', 'Mengarahkan ramah ke loket piket cepat.', 'Membantu melayani kebutuhan mendesaknya dengan sigap dan ramah.'], '', [1, 2, 3, 4, 5], 'Pelayanan publik mengutamakan empati dan solusi sigap bagi kelompok rentan.'],
-      ['TKP-002', 'cat-tkp', 'sub-tkp-2', 'Atasan meminta laporan diselesaikan lebih cepat untuk rapat pimpinan. Tindakan Anda ...', ['Mengeluh karena beban kerja penuh.', 'Mengerjakan seadanya agar cepat.', 'Tetap ikut jadwal lama.', 'Menyusun prioritas kerja agar tepat waktu.', 'Memetakan prioritas, berkoordinasi bila perlu, dan menyelesaikan teliti tepat waktu.'], '', [1, 2, 3, 4, 5], 'Profesionalisme menuntut adaptif terhadap target mendesak tanpa menurunkan kualitas.'],
-      ['TKP-003', 'cat-tkp', 'sub-tkp-1', 'Pemohon marah karena antrean panjang akibat gangguan sistem. Respon terbaik Anda ...', ['Membalas dengan nada tinggi.', 'Mengabaikan keluhannya.', 'Menyuruh lapor ke bagian IT.', 'Meminta maaf dan menyuruh sabar.', 'Mendengarkan tenang, meminta maaf, menjelaskan estimasi perbaikan, dan memberi solusi antrean tertib.'], '', [1, 2, 3, 4, 5], 'Komunikasi empatik dan transparan merupakan standar utama pelayanan publik.'],
-      ['TKP-004', 'cat-tkp', 'sub-tkp-2', 'Anda menemukan kesalahan kecil pada laporan rekan satu tim sebelum dikirim. Sikap Anda ...', ['Membiarkannya saja.', 'Langsung melapor ke atasan.', 'Membicarakannya di belakang.', 'Memberitahu agar ia perbaiki sendiri.', 'Menyampaikan secara sopan dan bersama-sama memperbaikinya sebelum dikirim.'], '', [1, 2, 3, 4, 5], 'Kolaborasi tim diwujudkan lewat koreksi konstruktif dan perbaikan bersama.'],
-      ['TKP-005', 'cat-tkp', 'sub-tkp-1', 'Kenalan meminta berkasnya didahulukan melewati antrean resmi. Sikap Anda ...', ['Mendahulukannya diam-diam.', 'Meminta izin atasan untuk mendahulukan.', 'Menolak dengan kasar.', 'Menolak tanpa penjelasan.', 'Menolak sopan dan tegas lalu mengarahkannya mengikuti antrean sesuai prosedur.'], '', [1, 2, 3, 4, 5], 'Integritas pelayanan publik mewajibkan perlakuan adil dan sesuai prosedur.'],
+      ['TWK-001', 'cat-twk', 'sub-twk-1', 'Rumusan Pancasila yang sah sebagai dasar negara tercantum dalam ...', ['Piagam Jakarta', 'Pembukaan UUD 1945 alinea keempat', 'Batang tubuh UUD 1945 Pasal 1', 'Dekrit Presiden 5 Juli 1959', 'Naskah Proklamasi'], 'B', null, 'Rumusan Pancasila yang sah terdapat pada Pembukaan UUD 1945 alinea keempat, disahkan PPKI pada 18 Agustus 1945.'],
+      ['TWK-002', 'cat-twk', 'sub-twk-1', 'Menurut Pasal 1 ayat (2) UUD 1945 hasil perubahan, kedaulatan berada di tangan rakyat dan dilaksanakan ...', ['sepenuhnya oleh MPR', 'oleh Presiden dan DPR', 'menurut Undang-Undang Dasar', 'oleh DPR dan DPD', 'melalui pemilihan umum saja'], 'C', null, 'Sejak perubahan ketiga UUD 1945, kedaulatan rakyat dilaksanakan menurut Undang-Undang Dasar.'],
+      ['TWK-003', 'cat-twk', 'sub-twk-1', 'Semboyan "Bhinneka Tunggal Ika" berasal dari kitab ...', ['Negarakertagama karya Mpu Prapanca', 'Sutasoma karya Mpu Tantular', 'Arjunawiwaha karya Mpu Kanwa', 'Bharatayuddha karya Mpu Sedah', 'Pararaton'], 'B', null, 'Semboyan ini dikutip dari kitab Sutasoma karya Mpu Tantular pada masa Majapahit.'],
+      ['TWK-004', 'cat-twk', 'sub-twk-3', 'Organisasi pergerakan nasional yang didirikan pada 20 Mei 1908 dan hari lahirnya diperingati sebagai Hari Kebangkitan Nasional adalah ...', ['Sarekat Islam', 'Indische Partij', 'Budi Utomo', 'Muhammadiyah', 'Perhimpunan Indonesia'], 'C', null, 'Budi Utomo didirikan pada 20 Mei 1908 oleh para pelajar STOVIA.'],
+      ['TWK-005', 'cat-twk', 'sub-twk-3', 'Kongres Pemuda II yang menghasilkan ikrar Sumpah Pemuda berlangsung pada ...', ['27-28 Oktober 1928', '30 April-2 Mei 1926', '28 Oktober 1945', '17-18 Agustus 1945', '20-21 Mei 1908'], 'A', null, 'Kongres Pemuda II diadakan pada 27-28 Oktober 1928 di Batavia.'],
+      ['TWK-006', 'cat-twk', 'sub-twk-3', 'Pasal 27 ayat (3) UUD 1945 mengatur bahwa setiap warga negara ...', ['berhak mendapat pendidikan', 'bebas memeluk agama', 'berhak atas pekerjaan yang layak', 'berhak dan wajib ikut serta dalam upaya pembelaan negara', 'wajib membayar pajak'], 'D', null, 'Pasal 27 ayat (3) menyatakan hak sekaligus kewajiban warga negara dalam upaya pembelaan negara.'],
+      ['TWK-007', 'cat-twk', 'sub-twk-3', 'Contoh sikap bela negara yang paling tepat dilakukan pelajar dalam kehidupan sehari-hari adalah ...', ['Membentuk kelompok bersenjata di lingkungan', 'Belajar sungguh-sungguh dan tidak menyebarkan berita bohong', 'Menolak semua produk dan budaya asing', 'Menunggu panggilan wajib militer', 'Mengkritik setiap kebijakan tanpa data'], 'B', null, 'Bela negara dilakukan sesuai peran masing-masing, termasuk belajar sungguh-sungguh dan menjaga ruang informasi.'],
+      ['TWK-008', 'cat-twk', 'sub-twk-4', 'Seorang pegawai menolak bingkisan dari penyedia jasa yang sedang mengikuti lelang di kantornya, lalu melaporkannya. Tindakan itu terutama mencerminkan nilai ...', ['toleransi', 'integritas', 'musyawarah', 'efisiensi', 'kesetiakawanan'], 'B', null, 'Menolak dan melaporkan gratifikasi mencerminkan integritas: selaras dengan aturan dan kejujuran.'],
+      ['TWK-009', 'cat-twk', 'sub-twk-2', 'Penulisan kata yang seluruhnya baku terdapat pada ...', ['apotik, izin, sistem', 'apotek, ijin, sistem', 'apotek, izin, sistem', 'apotek, izin, sistim', 'apotik, ijin, sistim'], 'C', null, 'Menurut KBBI, bentuk bakunya adalah apotek, izin, dan sistem.'],
+      ['TWK-010', 'cat-twk', 'sub-twk-2', 'Kalimat yang efektif di bawah ini adalah ...', ['Para tamu-tamu dipersilakan duduk.', 'Bagi seluruh peserta diharapkan hadir tepat waktu.', 'Karena hujan deras, sehingga rapat ditunda.', 'Rapat ditunda karena hujan deras.', 'Dalam rapat itu membahas anggaran tahunan.'], 'D', null, 'Pilihan D memiliki subjek dan predikat yang jelas serta tidak berlebihan.'],
+
+      ['TIU-001', 'cat-tiu', 'sub-tiu-2', 'PETANI : CANGKUL = NELAYAN : ...', ['Laut', 'Ikan', 'Jala', 'Perahu motor', 'Pantai'], 'C', null, 'Petani memakai cangkul sebagai alat kerja utama; nelayan memakai jala.'],
+      ['TIU-002', 'cat-tiu', 'sub-tiu-2', 'Sinonim dari kata MITIGASI adalah ...', ['Penundaan', 'Pengurangan risiko', 'Pemindahan', 'Penyelidikan', 'Penggandaan'], 'B', null, 'Mitigasi berarti upaya mengurangi risiko atau dampak suatu kejadian.'],
+      ['TIU-003', 'cat-tiu', 'sub-tiu-3', 'Semua pegawai mengikuti pelatihan.\nSebagian peserta rapat adalah pegawai.\n\nKesimpulan yang tepat adalah ...', ['Semua peserta rapat mengikuti pelatihan', 'Sebagian peserta rapat mengikuti pelatihan', 'Semua yang mengikuti pelatihan adalah pegawai', 'Tidak ada peserta rapat yang mengikuti pelatihan', 'Semua pegawai adalah peserta rapat'], 'B', null, 'Sebagian peserta rapat adalah pegawai, dan semua pegawai mengikuti pelatihan.'],
+      ['TIU-004', 'cat-tiu', 'sub-tiu-3', 'Jika hujan turun, maka jalan basah. Kenyataannya, jalan tidak basah.\n\nKesimpulan yang tepat adalah ...', ['Hujan turun', 'Hujan tidak turun', 'Jalan akan basah', 'Hujan turun sebentar', 'Tidak dapat disimpulkan'], 'B', null, 'Modus tollens: jika P maka Q, dan Q salah, maka P juga salah.'],
+      ['TIU-005', 'cat-tiu', 'sub-tiu-3', 'Andi lebih tinggi daripada Budi. Cici lebih pendek daripada Budi. Dedi lebih tinggi daripada Andi. Siapa yang paling pendek?', ['Andi', 'Budi', 'Cici', 'Dedi', 'Tidak dapat ditentukan'], 'C', null, 'Urutan dari tertinggi: Dedi, Andi, Budi, Cici. Jadi Cici paling pendek.'],
+      ['TIU-006', 'cat-tiu', 'sub-tiu-1', '3, 6, 12, 24, 48, ... Bilangan berikutnya adalah ...', ['60', '72', '84', '96', '108'], 'D', null, 'Setiap bilangan dikalikan 2, sehingga 48 x 2 = 96.'],
+      ['TIU-007', 'cat-tiu', 'sub-tiu-1', '2, 3, 5, 8, 12, 17, ... Bilangan berikutnya adalah ...', ['21', '22', '23', '24', '25'], 'C', null, 'Selisihnya bertambah satu: 1, 2, 3, 4, 5, lalu 6. Jadi 17 + 6 = 23.'],
+      ['TIU-008', 'cat-tiu', 'sub-tiu-1', 'Hasil dari $\\frac{3}{4} + 0{,}5 \\times \\frac{1}{2}$ adalah ...', ['$\\frac{5}{8}$', '$\\frac{7}{8}$', '1', '$\\frac{9}{8}$', '$\\frac{5}{4}$'], 'C', null, 'Perkalian dulu: 0,5 x 1/2 = 1/4. Lalu 3/4 + 1/4 = 1.'],
+      ['TIU-009', 'cat-tiu', 'sub-tiu-1', 'Sebuah kereta menempuh 240 km dalam 3 jam. Dengan kecepatan yang sama, jarak yang ditempuh dalam 5 jam adalah ...', ['320 km', '360 km', '380 km', '400 km', '420 km'], 'D', null, 'Kecepatan = 240 / 3 = 80 km/jam. Dalam 5 jam = 80 x 5 = 400 km.'],
+      ['TIU-010', 'cat-tiu', 'sub-tiu-1', 'Harga sebuah tas Rp250.000 mendapat diskon 20%, lalu diskon tambahan 10% dari harga setelah diskon pertama. Harga yang dibayar adalah ...', ['Rp175.000', 'Rp180.000', 'Rp185.000', 'Rp190.000', 'Rp200.000'], 'B', null, 'Setelah diskon 20%: Rp200.000. Setelah diskon 10% lagi: 90% x Rp200.000 = Rp180.000.'],
+
+      ['TKP-001', 'cat-tkp', 'sub-tkp-1', 'Seorang warga lanjut usia kebingungan mengisi formulir digital, sementara antrean di belakangnya panjang. Sikap Anda ...', ['Memintanya pulang dan datang bersama keluarga', 'Membantunya langsung sampai selesai walau antrean berhenti', 'Meminta rekan melayani antrean, lalu mendampingi warga itu mengisi formulir', 'Memintanya menunggu sampai antrean habis', 'Menunjukkan poster petunjuk pengisian'], '', [1, 4, 5, 2, 3], 'Pilihan terbaik memenuhi kebutuhan khusus warga tanpa mengorbankan antrean lain.'],
+      ['TKP-002', 'cat-tkp', 'sub-tkp-1', 'Warga menyampaikan keluhan dengan nada tinggi karena berkasnya terlambat selesai. Sikap Anda ...', ['Mendengarkan, meminta maaf atas keterlambatan, lalu mengecek status dan memberi kepastian waktu', 'Menjelaskan bahwa keterlambatan bukan kesalahan Anda', 'Memanggil petugas keamanan', 'Mendengarkan sampai warga itu tenang', 'Mengarahkannya menulis di kotak saran'], '', [5, 3, 1, 4, 2], 'Nilai tertinggi diberikan pada sikap empatik yang menyelesaikan masalah dan memberi kepastian.'],
+      ['TKP-003', 'cat-tkp', 'sub-tkp-3', 'Anda ditunjuk memimpin tim dengan anggota dari beberapa bagian yang belum saling mengenal. Langkah pertama Anda ...', ['Langsung membagi tugas agar cepat selesai', 'Mengadakan pertemuan untuk saling mengenal, menyamakan tujuan, dan menyepakati cara kerja', 'Mengerjakan bagian terbesar sendiri', 'Menunggu arahan atasan', 'Membuat grup percakapan dan membagikan jadwal'], '', [3, 5, 1, 2, 4], 'Tujuan dan cara kerja bersama adalah dasar kolaborasi lintas bagian.'],
+      ['TKP-004', 'cat-tkp', 'sub-tkp-3', 'Usulan Anda ditolak dalam rapat, dan rapat memilih usulan rekan. Sikap Anda ...', ['Tetap menjalankan usulan sendiri', 'Menerima dengan berat hati dan mengerjakan seperlunya', 'Mendukung keputusan dan menyumbangkan bagian usulan Anda yang masih berguna', 'Menerima keputusan dan menjalankan tugas', 'Meminta rapat diulang'], '', [1, 3, 5, 4, 2], 'Menerima keputusan bersama sambil tetap berkontribusi aktif menunjukkan kerja sama matang.'],
+      ['TKP-005', 'cat-tkp', 'sub-tkp-3', 'Anda ditempatkan di daerah dengan adat yang sangat berbeda dari daerah asal Anda. Sikap Anda ...', ['Mengajukan pindah tugas', 'Mempelajari adat setempat dan terlibat dalam kegiatan warga sambil tetap menjalankan tugas', 'Menghormati adat setempat tanpa perlu ikut terlibat', 'Bergaul dengan sesama perantau saja', 'Mengajak warga mengikuti kebiasaan Anda'], '', [1, 5, 4, 3, 2], 'Keterbukaan untuk belajar dan terlibat membuat pelayanan lebih diterima masyarakat.'],
+      ['TKP-006', 'cat-tkp', 'sub-tkp-3', 'Dua rekan berselisih karena candaan yang menyinggung suku salah satunya. Sikap Anda ...', ['Membiarkan karena urusan pribadi', 'Ikut membela yang satu suku dengan Anda', 'Mengajak keduanya bicara, menjelaskan dampak candaan itu, dan membantu mereka berdamai', 'Melaporkan keduanya kepada atasan', 'Meminta keduanya berhenti bertengkar'], '', [2, 1, 5, 3, 4], 'Penyelesaian terbaik menyentuh akar masalah dan memulihkan hubungan.'],
+      ['TKP-007', 'cat-tkp', 'sub-tkp-2', 'Kantor Anda beralih ke aplikasi persuratan digital. Sebagian rekan senior kesulitan memakainya. Sikap Anda ...', ['Mengerjakan semua surat mereka', 'Membuat panduan singkat dan mendampingi mereka sampai lancar', 'Menyarankan kembali ke cara manual', 'Mempelajari aplikasi untuk keperluan sendiri', 'Menjawab bila mereka bertanya'], '', [3, 5, 1, 2, 4], 'Pendampingan membuat rekan mandiri dan transformasi digital berjalan untuk semua.'],
+      ['TKP-008', 'cat-tkp', 'sub-tkp-2', 'Anda menemukan kesalahan hitung pada laporan yang sudah dikirim kepada pimpinan. Tidak ada orang lain yang menyadarinya. Sikap Anda ...', ['Diam karena tidak ada yang tahu', 'Segera melapor, mengirim perbaikan, dan mengecek penyebabnya agar tidak terulang', 'Memperbaikinya pada laporan bulan depan', 'Memperbaiki berkas tanpa memberi tahu', 'Melapor bila pimpinan bertanya'], '', [1, 5, 4, 3, 2], 'Mengakui kesalahan dengan cepat dan mencegahnya terulang adalah wujud tanggung jawab profesional.'],
+      ['TKP-009', 'cat-tkp', 'sub-tkp-2', 'Atasan memberi tugas mendesak saat Anda sedang menyelesaikan pekerjaan lain dengan tenggat hari ini. Sikap Anda ...', ['Menolak karena sudah penuh', 'Mengerjakan yang mendesak dan membiarkan yang lama terlambat', 'Menyampaikan kondisi kepada atasan, menyepakati prioritas, lalu menyelesaikan keduanya sesuai urutan', 'Mengerjakan keduanya sekaligus dengan terburu-buru', 'Menyerahkan salah satunya kepada rekan tanpa bicara dengan atasan'], '', [1, 3, 5, 4, 2], 'Prioritas yang disepakati secara terbuka menjaga mutu dan tenggat kedua pekerjaan.'],
+      ['TKP-010', 'cat-tkp', 'sub-tkp-2', 'Di grup percakapan kantor, seorang rekan membagikan ajakan yang membenarkan kekerasan terhadap kelompok lain. Sikap Anda ...', ['Keluar dari grup', 'Mengabaikannya', 'Meneruskannya untuk meminta pendapat teman lain', 'Mengingatkan rekan itu secara pribadi, meminta pesannya dihapus, dan melapor sesuai prosedur bila berlanjut', 'Menegurnya di grup dengan keras'], '', [3, 2, 1, 5, 4], 'Pencegahan yang baik menghentikan penyebaran, mengajak bicara, dan memakai jalur resmi bila diperlukan.'],
     ];
 
     var labels = ['A', 'B', 'C', 'D', 'E'];
@@ -415,21 +447,21 @@ function pasang() {
     appendObj(ss, TABS.UJIAN, {
       id: 'exam-skd-awal',
       title: 'Simulasi Mini SKD CPNS',
-      description: 'Simulasi latihan TWK, TIU, dan TKP dengan batas waktu dan pembahasan lengkap.',
-      duration_minutes: 20,
+      description: 'Simulasi latihan 30 soal TWK, TIU, dan TKP dengan batas waktu dan pembahasan lengkap.',
+      duration_minutes: 30,
       status: 'terbit',
       pick_mode: 'acak',
       shuffle_questions: true,
-      shuffle_options: false,
+      shuffle_options: true,
       allow_resume: true,
       max_attempts: 0,
       review_mode: 'langsung',
       opens_at: '',
       closes_at: '',
       sections_json: JSON.stringify([
-        { category_id: 'cat-twk', code: 'TWK', count: 5, passing: 15 },
-        { category_id: 'cat-tiu', code: 'TIU', count: 5, passing: 15 },
-        { category_id: 'cat-tkp', code: 'TKP', count: 5, passing: 18 },
+        { category_id: 'cat-twk', code: 'TWK', count: 10, passing: 25 },
+        { category_id: 'cat-tiu', code: 'TIU', count: 10, passing: 25 },
+        { category_id: 'cat-tkp', code: 'TKP', count: 10, passing: 35 },
       ]),
       manual_ids_json: '[]',
       created_at: nowIso(),
@@ -455,6 +487,20 @@ function pasang() {
   return { ok: true, spreadsheetUrl: ss.getUrl() };
 }
 
+function ensureInstalled() {
+  if (isInstalled()) return true;
+  var lock = LockService.getScriptLock();
+  if (lock.tryLock(25000)) {
+    try {
+      clearRequestCache();
+      if (!isInstalled()) pasang();
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  return isInstalled();
+}
+
 function kunciAkses() {
   var ss = getSS();
   DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
@@ -467,11 +513,24 @@ function kunciAkses() {
 
 function doGet() {
   clearRequestCache();
-  return jsonOut({
-    aplikasi: 'Jlallah',
-    terpasang: isInstalled(),
-    versi: 2,
-  });
+  try {
+    var ready = ensureInstalled();
+    return jsonOut({
+      ok: ready,
+      aplikasi: 'Jlallah',
+      terpasang: ready,
+      versi: 8,
+      masalah: ready ? null : 'Gagal memasang tabel di Google Sheet.',
+    });
+  } catch (err) {
+    return jsonOut({
+      ok: false,
+      aplikasi: 'Jlallah',
+      terpasang: false,
+      versi: 8,
+      masalah: String(err && err.message ? err.message : err),
+    });
+  }
 }
 
 function doPost(e) {
@@ -496,12 +555,12 @@ function doPost(e) {
 
     var ss = getSS();
     if (!isInstalled()) {
-      return jsonOut({
-        ok: false,
-        status: 503,
-        code: 'not_installed',
-        message: 'Aplikasi belum dipasang. Jalankan fungsi "pasang" di Apps Script.',
-      });
+      if (lock) {
+        pasang();
+      } else {
+        ensureInstalled();
+      }
+      ss = getSS();
     }
 
     var parsed = parsePath(rawPath);
