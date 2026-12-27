@@ -84,13 +84,23 @@ function hmac256(str, secret) {
   return toHex(Utilities.computeHmacSha256Signature(String(str), String(secret)));
 }
 
+var _cachedSecret = null;
+var _cachedSS = null;
+var _sheetCache = {};
+
+function clearRequestCache() {
+  _sheetCache = {};
+}
+
 function getSecret() {
+  if (_cachedSecret) return _cachedSecret;
   var props = PropertiesService.getScriptProperties();
   var sec = props.getProperty('JLALLAH_SECRET');
   if (!sec) {
     sec = Utilities.getUuid() + Utilities.getUuid();
     props.setProperty('JLALLAH_SECRET', sec);
   }
+  _cachedSecret = sec;
   return sec;
 }
 
@@ -125,15 +135,18 @@ function hashStoredPassword(salt, clientPasswordHash) {
 }
 
 function getSS() {
+  if (_cachedSS) return _cachedSS;
   if (SHEET_ID && String(SHEET_ID).trim()) {
-    return SpreadsheetApp.openById(String(SHEET_ID).trim());
+    _cachedSS = SpreadsheetApp.openById(String(SHEET_ID).trim());
+    return _cachedSS;
   }
   var folder = getRootFolder();
   var iter = folder.getFilesByName('Jlallah_Database');
   while (iter.hasNext()) {
     var f = iter.next();
     if (f.getMimeType() === MimeType.GOOGLE_SHEETS && !f.isTrashed()) {
-      return SpreadsheetApp.openById(f.getId());
+      _cachedSS = SpreadsheetApp.openById(f.getId());
+      return _cachedSS;
     }
   }
   throw new Error('SHEET_ID belum diisi dan Jlallah_Database tidak ditemukan.');
@@ -170,11 +183,15 @@ function getSheet(ss, name) {
 }
 
 function readAll(ss, name) {
+  if (_sheetCache[name]) return _sheetCache[name].slice();
   var sh = ss.getSheetByName(name);
   if (!sh) return [];
   var lastRow = sh.getLastRow();
   var lastCol = sh.getLastColumn();
-  if (lastRow < 2 || lastCol < 1) return [];
+  if (lastRow < 2 || lastCol < 1) {
+    _sheetCache[name] = [];
+    return [];
+  }
   var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
   var hdr = vals[0].map(function (h) { return String(h || '').trim(); });
   var out = [];
@@ -190,7 +207,8 @@ function readAll(ss, name) {
     }
     if (!empty) out.push(obj);
   }
-  return out;
+  _sheetCache[name] = out;
+  return out.slice();
 }
 
 function appendObj(ss, name, obj) {
@@ -198,6 +216,7 @@ function appendObj(ss, name, obj) {
   var hdr = HEADERS[name];
   var row = hdr.map(function (k) { return sanitizeCell(obj[k]); });
   sh.appendRow(row);
+  delete _sheetCache[name];
 }
 
 function updateRow(ss, name, rowNum, obj) {
@@ -205,6 +224,7 @@ function updateRow(ss, name, rowNum, obj) {
   var hdr = HEADERS[name];
   var row = hdr.map(function (k) { return sanitizeCell(obj[k]); });
   sh.getRange(rowNum, 1, 1, hdr.length).setValues([row]);
+  delete _sheetCache[name];
 }
 
 function deleteRows(ss, name, rowNums) {
@@ -214,6 +234,7 @@ function deleteRows(ss, name, rowNums) {
   for (var i = 0; i < rowNums.length; i++) {
     sh.deleteRow(rowNums[i]);
   }
+  delete _sheetCache[name];
 }
 
 function asBool(v) {
@@ -445,6 +466,7 @@ function kunciAkses() {
 // ---- HTTP Entrypoints ----
 
 function doGet() {
+  clearRequestCache();
   return jsonOut({
     aplikasi: 'Jlallah',
     terpasang: isInstalled(),
@@ -453,6 +475,7 @@ function doGet() {
 }
 
 function doPost(e) {
+  clearRequestCache();
   var lock = null;
   try {
     if (!e || !e.postData || !e.postData.contents) {
