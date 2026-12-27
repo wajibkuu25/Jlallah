@@ -130,7 +130,7 @@ export async function startPractice(userId: string, p: { categoryId: string; sub
     return insertAttempt(q, {
       planCode: access.plan, expiresSec: byStudy ? studySec : timedSec,
       userId, examId: null, mode: 'latihan', title: `Latihan ${c.code}${sub ? `: ${sub.name}` : ''}`, questionIds: ids,
-      settings: { sections: [section], shuffleQuestions: true, shuffleOptions: false, allowResume: true, reviewMode: 'langsung', reviewAt: null, durationMinutes: timedSec === null ? null : timedSec / 60, limitedBy: byStudy ? 'belajar' : null },
+      settings: { sections: [section], shuffleQuestions: true, shuffleOptions: true, allowResume: true, reviewMode: 'langsung', reviewAt: null, durationMinutes: timedSec === null ? null : timedSec / 60, limitedBy: byStudy ? 'belajar' : null },
     });
   });
 }

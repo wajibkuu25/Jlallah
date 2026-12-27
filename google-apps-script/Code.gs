@@ -878,6 +878,108 @@ function buildQuestionFromDraft(ss, draft, existing) {
   };
 }
 
+function getUserSeenOrder(ss, userId) {
+  var atts = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === userId; });
+  var seen = {};
+  for (var i = 0; i < atts.length; i++) {
+    var p = safeJson(atts[i].payload_json, {});
+    var items = p.items || [];
+    for (var j = 0; j < items.length; j++) {
+      var qid = items[j].questionId;
+      if (qid) seen[qid] = (seen[qid] || 0) + 1;
+    }
+  }
+  return seen;
+}
+
+function pickUnseenFirst(pool, seenMap, count) {
+  var buckets = {};
+  for (var i = 0; i < pool.length; i++) {
+    var c = seenMap[pool[i].id] || 0;
+    if (!buckets[c]) buckets[c] = [];
+    buckets[c].push(pool[i]);
+  }
+  var keys = Object.keys(buckets).map(Number).sort(function (a, b) { return a - b; });
+  var out = [];
+  for (var k = 0; k < keys.length && out.length < count; k++) {
+    var sh = shuffleArr(buckets[keys[k]]);
+    for (var j = 0; j < sh.length && out.length < count; j++) out.push(sh[j]);
+  }
+  return shuffleArr(out);
+}
+
+function buildShuffledOptionOrder(q, shouldShuffle) {
+  var opts = safeJson(q.options_json, []);
+  var ids = opts.map(function (o) { return o.id; });
+  return shouldShuffle ? shuffleArr(ids) : ids;
+}
+
+function applyOptionOrder(opts, optionOrder) {
+  var labels = ['A', 'B', 'C', 'D', 'E'];
+  var ordered = opts;
+  if (Array.isArray(optionOrder) && optionOrder.length) {
+    var byId = {};
+    for (var i = 0; i < opts.length; i++) byId[opts[i].id] = opts[i];
+    var list = [];
+    for (var j = 0; j < optionOrder.length; j++) {
+      if (byId[optionOrder[j]]) list.push(byId[optionOrder[j]]);
+    }
+    for (var k = 0; k < opts.length; k++) {
+      if (list.indexOf(opts[k]) === -1) list.push(opts[k]);
+    }
+    ordered = list;
+  }
+  return ordered.map(function (o, idx) {
+    return {
+      id: o.id,
+      label: labels[idx] || o.label,
+      body: o.body,
+      weight: asNum(o.weight, 0),
+      isCorrect: !!o.isCorrect,
+      mediaId: o.mediaId || null,
+    };
+  });
+}
+
+function pickDemoQuestions(ss, excludeIds, limit) {
+  var cats = readAll(ss, TABS.KATEGORI);
+  var catCode = {};
+  for (var c = 0; c < cats.length; c++) catCode[cats[c].id] = String(cats[c].code || 'TWK').toUpperCase();
+  var exSet = {};
+  for (var e = 0; e < (excludeIds || []).length; e++) exSet[excludeIds[e]] = true;
+  var all = readAll(ss, TABS.SOAL).filter(function (q) {
+    if (q.status !== 'terbit' || !String(q.body || '').trim()) return false;
+    var qm = safeJson(q.question_media_json, []);
+    if (qm.length > 0) return false;
+    var opts = safeJson(q.options_json, []);
+    if (opts.length < 2) return false;
+    for (var oi = 0; oi < opts.length; oi++) {
+      if (!String(opts[oi].body || '').trim() || opts[oi].mediaId) return false;
+    }
+    return true;
+  });
+  var fresh = all.filter(function (q) { return !exSet[q.id]; });
+  var source = fresh.length >= 5 ? fresh : all;
+  var chosen = shuffleArr(source).slice(0, limit || 30);
+  return chosen.map(function (q) {
+    var opts = safeJson(q.options_json, []);
+    var bestIdx = 0;
+    var bestW = -1;
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i].isCorrect) { bestIdx = i; break; }
+      var w = asNum(opts[i].weight, 0);
+      if (w > bestW) { bestW = w; bestIdx = i; }
+    }
+    return {
+      id: q.id,
+      c: catCode[q.category_id] || 'TWK',
+      q: String(q.body),
+      o: opts.map(function (o) { return String(o.body || ''); }),
+      k: bestIdx,
+    };
+  });
+}
+
 // ---- Router utama ----
 
 function dispatch(ss, method, path, query, body, token) {
@@ -885,6 +987,19 @@ function dispatch(ss, method, path, query, body, token) {
   var hasAdmin = users.some(function (u) { return u.role === 'super_admin' && asBool(u.is_active); });
 
   // Publik
+  if (method === 'GET' && path === '/awal') {
+    return {
+      needsSetup: !hasAdmin,
+      registrationOpen: !!getSetting(ss, 'registration_open', true),
+      items: loadCategories(ss),
+      demoQuestions: pickDemoQuestions(ss, [], 30),
+    };
+  }
+  if (method === 'GET' && path === '/demo-questions') {
+    var exRaw = String(query.exclude || '');
+    var exIds = exRaw ? exRaw.split(',').filter(Boolean) : [];
+    return { items: pickDemoQuestions(ss, exIds, 30) };
+  }
   if (method === 'GET' && path === '/auth/status') {
     return {
       needsSetup: !hasAdmin,
@@ -1037,7 +1152,8 @@ function dispatch(ss, method, path, query, body, token) {
     });
     if (!pub.length) throw apiError(400, 'Belum ada soal terbit pada kategori ini.');
     var cnt = Math.min(asNum(body.count, 5), pub.length, acc.sessionQuestions);
-    var picked = shuffleArr(pub).slice(0, cnt);
+    var seenPractice = getUserSeenOrder(ss, me.id);
+    var picked = pickUnseenFirst(pub, seenPractice, cnt);
     var cats = readAll(ss, TABS.KATEGORI);
     var catObj = cats.filter(function (c) { return c.id === body.categoryId; })[0];
     var mins = body.timed ? Math.max(1, Math.ceil((cnt * 55) / 60)) : 0;
@@ -1045,7 +1161,15 @@ function dispatch(ss, method, path, query, body, token) {
     var payload = {
       currentPosition: 1,
       times: {},
-      items: picked.map(function (q, i) { return { questionId: q.id, position: i + 1, optionId: null, flagged: false }; }),
+      items: picked.map(function (q, i) {
+        return {
+          questionId: q.id,
+          position: i + 1,
+          optionId: null,
+          flagged: false,
+          optionOrder: buildShuffledOptionOrder(q, true),
+        };
+      }),
     };
     appendObj(ss, TABS.PENGERJAAN, {
       id: attId, user_id: me.id, exam_id: '', mode: 'latihan',
@@ -1068,16 +1192,20 @@ function dispatch(ss, method, path, query, body, token) {
     var allPub = readAll(ss, TABS.SOAL).filter(function (q) { return q.status === 'terbit'; });
     var secs = safeJson(ex.sections_json, []);
     var manualIds = safeJson(ex.manual_ids_json, []);
+    var seenExam = getUserSeenOrder(ss, me.id);
+    var doShufQ = asBool(ex.shuffle_questions);
+    var doShufO = asBool(ex.shuffle_options);
     var pickedQs = [];
     if (ex.pick_mode === 'manual') {
       for (var mi = 0; mi < manualIds.length; mi++) {
         var mq = allPub.filter(function (q) { return q.id === manualIds[mi]; })[0];
         if (mq) pickedQs.push(mq);
       }
+      if (doShufQ) pickedQs = shuffleArr(pickedQs);
     } else {
       for (var si = 0; si < secs.length; si++) {
-        var pool = shuffleArr(allPub.filter(function (q) { return q.category_id === secs[si].category_id; }));
-        pickedQs = pickedQs.concat(pool.slice(0, asNum(secs[si].count, 5)));
+        var catPool = allPub.filter(function (q) { return q.category_id === secs[si].category_id; });
+        pickedQs = pickedQs.concat(pickUnseenFirst(catPool, seenExam, asNum(secs[si].count, 5)));
       }
     }
     if (!pickedQs.length) throw apiError(400, 'Bank soal belum cukup untuk simulasi ini.');
@@ -1085,7 +1213,15 @@ function dispatch(ss, method, path, query, body, token) {
     var durMin = asNum(ex.duration_minutes, 100);
     var p2 = {
       currentPosition: 1, times: {}, examSections: secs,
-      items: pickedQs.map(function (q, i) { return { questionId: q.id, position: i + 1, optionId: null, flagged: false }; }),
+      items: pickedQs.map(function (q, i) {
+        return {
+          questionId: q.id,
+          position: i + 1,
+          optionId: null,
+          flagged: false,
+          optionOrder: buildShuffledOptionOrder(q, doShufO),
+        };
+      }),
     };
     appendObj(ss, TABS.PENGERJAAN, {
       id: attId2, user_id: me.id, exam_id: ex.id, mode: 'ujian',
@@ -1116,7 +1252,7 @@ function dispatch(ss, method, path, query, body, token) {
       for (var q2 = 0; q2 < qs2.length; q2++) qById[qs2[q2].id] = qs2[q2];
       var outQs = (pAtt.items || []).map(function (it) {
         var q = qById[it.questionId] || { body: '(soal dihapus)', options_json: '[]', question_media_json: '[]', category_id: '' };
-        var opts = safeJson(q.options_json, []);
+        var opts = applyOptionOrder(safeJson(q.options_json, []), it.optionOrder);
         return {
           id: it.questionId, position: it.position, category: catCode[q.category_id] || 'CPNS',
           body: q.body, media: safeJson(q.question_media_json, []),
@@ -1213,9 +1349,7 @@ function dispatch(ss, method, path, query, body, token) {
           optionId: it.optionId || null, score: asNum(it.score, 0), maxScore: asNum(it.maxScore, 5),
           status: it.status || 'kosong', timeMs: asNum(it.timeMs, 0),
           explanation: q.explanation || '', explanationMedia: safeJson(q.explanation_media_json, []),
-          options: safeJson(q.options_json, []).map(function (o) {
-            return { id: o.id, label: o.label, body: o.body, weight: asNum(o.weight, 0), isCorrect: !!o.isCorrect, mediaId: o.mediaId || null };
-          }),
+          options: applyOptionOrder(safeJson(q.options_json, []), it.optionOrder),
         };
       });
       return { title: att.title, open: true, reason: null, at: null, items: rItems };
