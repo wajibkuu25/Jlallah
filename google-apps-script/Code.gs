@@ -6,9 +6,12 @@
  * 2. Di dropdown pilih fungsi (sebelah tombol Jalankan/Run), pilih "pasang", lalu klik Jalankan (Run) 1 kali.
  *    (Opsional keamanan: pilih "kunciAkses" lalu klik Jalankan agar Sheet & Folder hanya bisa dibuka akun Anda).
  * 3. Klik Terapkan (Deploy) > Kelola deployment (Manage deployments) > pilih deployment Web App
- *    (AKfycbzTGCf4QT7fzHxTqVdn6DofXGx8PDKRcFhUtPZcR7uKy7vfah2kMIyn_EZJjS1tdVk6) >
+ *    (AKfycbyhIni9ulv3FggGFQ4S5pCY01m7b2tKpGZW4REtcl_HiN-mworK1Dd1RSniV6WgblUV) >
  *    ikon pensil (Edit) > Versi: Versi baru (New version) > Terapkan (Deploy).
  *    Pastikan: Execute as = Me, Who has access = Anyone.
+ *
+ * Catatan: Jika pernah lupa sandi Super Admin, jalankan fungsi "bukaSetupSuperAdmin" dari editor Apps Script
+ * untuk membuka ulang halaman /setup tanpa menghapus bank soal.
  */
 
 var SHEET_ID = '1lOe4CYbOgabBWAlmesct4sCkr_OTsK7sEKHHlHFcKqM';
@@ -176,6 +179,164 @@ function sanitizeCell(v) {
   return s;
 }
 
+var TAB_COL_ALIASES = {};
+TAB_COL_ALIASES[TABS.PENGATURAN] = {
+  kunci: 'kunci', key: 'kunci', nama: 'kunci', kode: 'kunci',
+  nilai: 'nilai', value: 'nilai', isi: 'nilai',
+  diubah: 'diubah', updated_at: 'diubah', diperbarui: 'diubah', waktu: 'diubah',
+};
+TAB_COL_ALIASES[TABS.KATEGORI] = {
+  id: 'id',
+  code: 'code', kode: 'code', singkatan: 'code',
+  name: 'name', nama: 'name', judul: 'name',
+  description: 'description', deskripsi: 'description', keterangan: 'description',
+  scoring_type: 'scoring_type', penilaian: 'scoring_type', jenis_penilaian: 'scoring_type', tipe_penilaian: 'scoring_type', tipe_nilai: 'scoring_type', cara_nilai: 'scoring_type',
+  sort_order: 'sort_order', urutan: 'sort_order',
+};
+TAB_COL_ALIASES[TABS.SUBKATEGORI] = {
+  id: 'id',
+  category_id: 'category_id', kategori_id: 'category_id', id_kategori: 'category_id', kategori: 'category_id',
+  name: 'name', nama: 'name',
+  sort_order: 'sort_order', urutan: 'sort_order',
+};
+TAB_COL_ALIASES[TABS.SOAL] = {
+  id: 'id',
+  sidik: 'sidik', sidik_jari: 'sidik', hash: 'sidik',
+  code: 'code', kode: 'code', kode_soal: 'code',
+  category_id: 'category_id', kategori_id: 'category_id', id_kategori: 'category_id', kategori: 'category_id',
+  subcategory_id: 'subcategory_id', subkategori_id: 'subcategory_id', id_subkategori: 'subcategory_id', subkategori: 'subcategory_id',
+  type: 'type', jenis: 'type', tipe: 'type',
+  body: 'body', teks: 'body', soal: 'body', pertanyaan: 'body', isi: 'body',
+  options_json: 'options_json', pilihan: 'options_json', pilihan_json: 'options_json', opsi: 'options_json', opsi_json: 'options_json',
+  answer: 'answer', kunci: 'answer', jawaban: 'answer', kunci_jawaban: 'answer',
+  explanation: 'explanation', pembahasan: 'explanation', penjelasan: 'explanation',
+  question_media_json: 'question_media_json', media_soal: 'question_media_json', gambar_soal: 'question_media_json', media_soal_json: 'question_media_json',
+  explanation_media_json: 'explanation_media_json', media_pembahasan: 'explanation_media_json', gambar_pembahasan: 'explanation_media_json', media_pembahasan_json: 'explanation_media_json',
+  difficulty: 'difficulty', kesulitan: 'difficulty', tingkat: 'difficulty',
+  status: 'status',
+  created_at: 'created_at', dibuat: 'created_at',
+  updated_at: 'updated_at', diubah: 'updated_at', diperbarui: 'updated_at',
+};
+TAB_COL_ALIASES[TABS.UJIAN] = {
+  id: 'id',
+  title: 'title', judul: 'title', nama: 'title',
+  description: 'description', deskripsi: 'description', keterangan: 'description',
+  duration_minutes: 'duration_minutes', durasi: 'duration_minutes', durasi_menit: 'duration_minutes', menit: 'duration_minutes',
+  status: 'status',
+  pick_mode: 'pick_mode', mode_pilih: 'pick_mode', cara_pilih: 'pick_mode',
+  shuffle_questions: 'shuffle_questions', acak_soal: 'shuffle_questions',
+  shuffle_options: 'shuffle_options', acak_pilihan: 'shuffle_options', acak_opsi: 'shuffle_options',
+  allow_resume: 'allow_resume', boleh_lanjut: 'allow_resume', lanjutkan: 'allow_resume',
+  max_attempts: 'max_attempts', maks_coba: 'max_attempts', batas_coba: 'max_attempts',
+  review_mode: 'review_mode', mode_ulas: 'review_mode', mode_review: 'review_mode',
+  opens_at: 'opens_at', buka: 'opens_at', mulai: 'opens_at',
+  closes_at: 'closes_at', tutup: 'closes_at', selesai: 'closes_at',
+  sections_json: 'sections_json', bagian: 'sections_json', bagian_json: 'sections_json', komposisi: 'sections_json',
+  manual_ids_json: 'manual_ids_json', soal_manual: 'manual_ids_json', manual_ids: 'manual_ids_json',
+  created_at: 'created_at', dibuat: 'created_at',
+};
+TAB_COL_ALIASES[TABS.PENGGUNA] = {
+  id: 'id',
+  name: 'name', nama: 'name', nama_lengkap: 'name',
+  email: 'email', surel: 'email',
+  password_hash: 'password_hash', sandi: 'password_hash', kata_sandi: 'password_hash', hash_sandi: 'password_hash', password: 'password_hash',
+  salt: 'salt', garam: 'salt',
+  role: 'role', peran: 'role',
+  is_active: 'is_active', aktif: 'is_active', status_aktif: 'is_active',
+  plan: 'plan', paket: 'plan', langganan: 'plan',
+  premium_until: 'premium_until', berlaku_sampai: 'premium_until', premium_sampai: 'premium_until', masa_aktif: 'premium_until',
+  reset_at: 'reset_at', reset_pada: 'reset_at',
+  last_login_at: 'last_login_at', masuk_terakhir: 'last_login_at', login_terakhir: 'last_login_at',
+  created_at: 'created_at', dibuat: 'created_at',
+};
+TAB_COL_ALIASES[TABS.PERMINTAAN] = {
+  id: 'id',
+  user_id: 'user_id', pengguna_id: 'user_id', id_pengguna: 'user_id',
+  name: 'name', nama: 'name',
+  email: 'email',
+  package_name: 'package_name', paket: 'package_name', nama_paket: 'package_name',
+  days: 'days', hari: 'days', durasi_hari: 'days',
+  price: 'price', harga: 'price', nominal: 'price',
+  sender_name: 'sender_name', pengirim: 'sender_name', nama_pengirim: 'sender_name',
+  proof_id: 'proof_id', bukti: 'proof_id', bukti_id: 'proof_id', id_bukti: 'proof_id',
+  status: 'status',
+  note: 'note', catatan: 'note',
+  reviewed_at: 'reviewed_at', diperiksa: 'reviewed_at', ditinjau: 'reviewed_at',
+  created_at: 'created_at', dibuat: 'created_at',
+};
+TAB_COL_ALIASES[TABS.PENGERJAAN] = {
+  id: 'id',
+  user_id: 'user_id', pengguna_id: 'user_id', id_pengguna: 'user_id',
+  exam_id: 'exam_id', ujian_id: 'exam_id', id_ujian: 'exam_id',
+  mode: 'mode',
+  title: 'title', judul: 'title',
+  status: 'status',
+  finish_reason: 'finish_reason', alasan_selesai: 'finish_reason',
+  started_at: 'started_at', mulai: 'started_at',
+  finished_at: 'finished_at', selesai: 'finished_at',
+  expires_at: 'expires_at', kadaluarsa: 'expires_at', habis: 'expires_at',
+  duration_minutes: 'duration_minutes', durasi: 'duration_minutes', durasi_menit: 'duration_minutes',
+  duration_ms: 'duration_ms', waktu_ms: 'duration_ms',
+  total_score: 'total_score', skor: 'total_score', nilai: 'total_score', total_skor: 'total_score',
+  max_score: 'max_score', skor_maks: 'max_score', nilai_maks: 'max_score',
+  passed: 'passed', lulus: 'passed',
+  correct: 'correct', benar: 'correct',
+  wrong: 'wrong', salah: 'wrong',
+  empty: 'empty', kosong: 'empty',
+  total_questions: 'total_questions', jumlah_soal: 'total_questions', total_soal: 'total_questions',
+  payload_json: 'payload_json', data: 'payload_json', data_json: 'payload_json', rincian: 'payload_json',
+};
+TAB_COL_ALIASES[TABS.AKTIVITAS] = {
+  id: 'id',
+  user_id: 'user_id', pengguna_id: 'user_id', id_pengguna: 'user_id',
+  name: 'name', nama: 'name',
+  action: 'action', aksi: 'action', tindakan: 'action',
+  detail_json: 'detail_json', detail: 'detail_json', rincian: 'detail_json',
+  created_at: 'created_at', dibuat: 'created_at', waktu: 'created_at',
+};
+
+function normColKey(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/[\s\-]+/g, '_');
+}
+
+function canonicalCol(tabName, raw) {
+  var k = normColKey(raw);
+  var map = TAB_COL_ALIASES[tabName];
+  if (map && map[k]) return map[k];
+  return k;
+}
+
+function isSuperAdminRole(role) {
+  var r = String(role || '').toLowerCase().trim();
+  return r === 'super_admin' || r === 'superadmin';
+}
+
+function ensureSheetHeaders(sh, tabName) {
+  var expected = HEADERS[tabName] || [];
+  var lastCol = sh.getLastColumn();
+  if (lastCol < 1 || sh.getLastRow() < 1) {
+    if (expected.length) {
+      sh.getRange(1, 1, 1, expected.length).setValues([expected]);
+      sh.setFrozenRows(1);
+    }
+    return expected.slice();
+  }
+  var current = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h || '').trim(); });
+  var haveCanon = {};
+  for (var i = 0; i < current.length; i++) {
+    haveCanon[canonicalCol(tabName, current[i])] = true;
+  }
+  var missing = [];
+  for (var j = 0; j < expected.length; j++) {
+    if (!haveCanon[expected[j]]) missing.push(expected[j]);
+  }
+  if (missing.length) {
+    sh.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+    current = current.concat(missing);
+  }
+  return current;
+}
+
 function getSheet(ss, name) {
   var sh = ss.getSheetByName(name);
   if (!sh) {
@@ -201,16 +362,25 @@ function readAll(ss, name) {
   }
   var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
   var hdr = vals[0].map(function (h) { return String(h || '').trim(); });
+  var canonHdr = hdr.map(function (h) { return canonicalCol(name, h); });
   var out = [];
   for (var i = 1; i < vals.length; i++) {
     var row = vals[i];
     var empty = true;
-    var obj = { _row: i + 1 };
+    var obj = { _row: i + 1, _cols: [] };
     for (var c = 0; c < hdr.length; c++) {
       var val = row[c];
       if (val !== '' && val !== null && val !== undefined) empty = false;
       if (val instanceof Date) val = val.toISOString();
-      obj[hdr[c]] = val;
+      obj._cols.push(val);
+      if (hdr[c]) obj[hdr[c]] = val;
+      if (canonHdr[c] && (obj[canonHdr[c]] === undefined || obj[canonHdr[c]] === '')) {
+        obj[canonHdr[c]] = val;
+      }
+    }
+    if (name === TABS.PENGATURAN && obj.kunci === undefined && obj._cols.length >= 2) {
+      obj.kunci = obj._cols[0];
+      obj.nilai = obj._cols[1];
     }
     if (!empty) out.push(obj);
   }
@@ -218,19 +388,28 @@ function readAll(ss, name) {
   return out.slice();
 }
 
+function buildRowValues(tabName, rawHdr, obj) {
+  return rawHdr.map(function (rawCol) {
+    var canon = canonicalCol(tabName, rawCol);
+    var v = obj[canon];
+    if (v === undefined && rawCol) v = obj[rawCol];
+    return sanitizeCell(v);
+  });
+}
+
 function appendObj(ss, name, obj) {
   var sh = getSheet(ss, name);
-  var hdr = HEADERS[name];
-  var row = hdr.map(function (k) { return sanitizeCell(obj[k]); });
+  var rawHdr = ensureSheetHeaders(sh, name);
+  var row = buildRowValues(name, rawHdr, obj);
   sh.appendRow(row);
   delete _sheetCache[name];
 }
 
 function updateRow(ss, name, rowNum, obj) {
   var sh = getSheet(ss, name);
-  var hdr = HEADERS[name];
-  var row = hdr.map(function (k) { return sanitizeCell(obj[k]); });
-  sh.getRange(rowNum, 1, 1, hdr.length).setValues([row]);
+  var rawHdr = ensureSheetHeaders(sh, name);
+  var row = buildRowValues(name, rawHdr, obj);
+  sh.getRange(rowNum, 1, 1, rawHdr.length).setValues([row]);
   delete _sheetCache[name];
 }
 
@@ -247,7 +426,7 @@ function deleteRows(ss, name, rowNums) {
 function asBool(v) {
   if (typeof v === 'boolean') return v;
   var s = String(v || '').toUpperCase().trim();
-  return s === 'TRUE' || s === '1' || s === 'YA';
+  return s === 'TRUE' || s === '1' || s === 'YA' || s === 'AKTIF';
 }
 
 function asNum(v, fallback) {
@@ -296,7 +475,7 @@ function isInstalled() {
     for (var i = 0; i < required.length; i++) {
       if (!ss.getSheetByName(required[i])) return false;
     }
-    return !!getSetting(ss, 'terpasang', false);
+    return true;
   } catch (e) {
     return false;
   }
@@ -509,6 +688,26 @@ function kunciAkses() {
   return { ok: true };
 }
 
+/**
+ * Jalankan fungsi ini dari editor Apps Script jika ingin membuka ulang halaman /setup
+ * untuk membuat akun Super Admin baru tanpa menghapus bank soal atau riwayat ujian.
+ */
+function bukaSetupSuperAdmin() {
+  clearRequestCache();
+  var ss = getSS();
+  var users = readAll(ss, TABS.PENGGUNA);
+  var changed = 0;
+  for (var i = 0; i < users.length; i++) {
+    if (isSuperAdminRole(users[i].role)) {
+      users[i].is_active = false;
+      updateRow(ss, TABS.PENGGUNA, users[i]._row, users[i]);
+      changed++;
+    }
+  }
+  Logger.log('Halaman /setup Super Admin dibuka kembali (' + changed + ' akun lama dinonaktifkan).');
+  return { ok: true, deactivated: changed };
+}
+
 // ---- HTTP Entrypoints ----
 
 function doGet() {
@@ -519,7 +718,7 @@ function doGet() {
       ok: ready,
       aplikasi: 'Jlallah',
       terpasang: ready,
-      versi: 8,
+      versi: 9,
       masalah: ready ? null : 'Gagal memasang tabel di Google Sheet.',
     });
   } catch (err) {
@@ -527,7 +726,7 @@ function doGet() {
       ok: false,
       aplikasi: 'Jlallah',
       terpasang: false,
-      versi: 8,
+      versi: 9,
       masalah: String(err && err.message ? err.message : err),
     });
   }
@@ -612,8 +811,8 @@ function loadCategories(ss) {
     cSubs.sort(function (a, b) { return asNum(a.sort_order, 0) - asNum(b.sort_order, 0); });
     return {
       id: c.id,
-      code: String(c.code),
-      name: String(c.name),
+      code: String(c.code || c.id || ''),
+      name: String(c.name || c.code || c.id || ''),
       description: String(c.description || ''),
       scoring_type: String(c.scoring_type || 'benar_salah'),
       sort_order: asNum(c.sort_order, 0),
@@ -622,7 +821,7 @@ function loadCategories(ss) {
         return {
           id: s.id,
           category_id: c.id,
-          name: String(s.name),
+          name: String(s.name || s.id || ''),
           sort_order: asNum(s.sort_order, 0),
           question_count: qs.filter(function (q) { return q.subcategory_id === s.id; }).length,
         };
@@ -636,7 +835,7 @@ function getLearningConfig(ss) {
 }
 
 function effectivePlan(user) {
-  if (user.role === 'super_admin') return 'premium';
+  if (isSuperAdminRole(user.role)) return 'premium';
   if (user.plan === 'premium' && user.premium_until && new Date(user.premium_until).getTime() > Date.now()) {
     return 'premium';
   }
@@ -645,7 +844,7 @@ function effectivePlan(user) {
 
 function computeAccess(ss, user) {
   var cfg = getLearningConfig(ss);
-  var exempt = user.role === 'super_admin';
+  var exempt = isSuperAdminRole(user.role);
   var planCode = effectivePlan(user);
   var plan = cfg.plans[planCode] || cfg.plans.free;
   var resetAt = user.reset_at ? new Date(user.reset_at).getTime() : 0;
@@ -1066,7 +1265,7 @@ function pickDemoQuestions(ss, excludeIds, limit) {
 
 function dispatch(ss, method, path, query, body, token) {
   var users = readAll(ss, TABS.PENGGUNA);
-  var hasAdmin = users.some(function (u) { return u.role === 'super_admin' && asBool(u.is_active); });
+  var hasAdmin = users.some(function (u) { return isSuperAdminRole(u.role) && asBool(u.is_active); });
 
   // Publik
   if (method === 'GET' && path === '/awal') {
@@ -1130,7 +1329,10 @@ function dispatch(ss, method, path, query, body, token) {
     var lEmail = String(body.email || '').trim().toLowerCase();
     var found = null;
     for (var i = 0; i < users.length; i++) {
-      if (String(users[i].email).toLowerCase() === lEmail) { found = users[i]; break; }
+      if (String(users[i].email).toLowerCase() === lEmail) {
+        if (!found || asBool(users[i].is_active)) found = users[i];
+        if (asBool(users[i].is_active)) break;
+      }
     }
     if (!found || hashStoredPassword(found.salt, body.password) !== String(found.password_hash)) {
       throw apiError(401, 'Email atau kata sandi salah.');
@@ -1139,7 +1341,8 @@ function dispatch(ss, method, path, query, body, token) {
     found.last_login_at = nowIso();
     updateRow(ss, TABS.PENGGUNA, found._row, found);
     addAudit(ss, found, 'auth.login', { email: lEmail });
-    return { accessToken: signToken(found.id, found.role), user: { id: found.id, name: found.name, email: found.email, role: found.role } };
+    var foundRole = isSuperAdminRole(found.role) ? 'super_admin' : (found.role || 'user');
+    return { accessToken: signToken(found.id, foundRole), user: { id: found.id, name: found.name, email: found.email, role: foundRole } };
   }
 
   // Media (boleh diakses publik/terautentikasi untuk menampilkan gambar soal & jawaban dari Drive)
@@ -1158,14 +1361,15 @@ function dispatch(ss, method, path, query, body, token) {
     if (users[ui].id === tok.uid) { me = users[ui]; break; }
   }
   if (!me || !asBool(me.is_active)) throw apiError(401, 'Akun tidak aktif.', 'unauthorized');
+  var meRole = isSuperAdminRole(me.role) ? 'super_admin' : (me.role || 'user');
 
   if (method === 'GET' && path === '/auth/me') {
-    return { user: { id: me.id, name: me.name, email: me.email, role: me.role } };
+    return { user: { id: me.id, name: me.name, email: me.email, role: meRole } };
   }
   if (method === 'PATCH' && path === '/auth/me') {
     if (body.name) me.name = String(body.name).trim();
     updateRow(ss, TABS.PENGGUNA, me._row, me);
-    return { user: { id: me.id, name: me.name, email: me.email, role: me.role } };
+    return { user: { id: me.id, name: me.name, email: me.email, role: meRole } };
   }
   if (method === 'POST' && path === '/auth/change-password') {
     if (hashStoredPassword(me.salt, body.currentPassword) !== String(me.password_hash)) {
@@ -1319,7 +1523,7 @@ function dispatch(ss, method, path, query, body, token) {
   var mAtt = path.match(/^\/attempts\/([^/]+)(?:\/(progress|finish|result|review))?$/);
   if (mAtt) {
     var att = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.id === mAtt[1]; })[0];
-    if (!att || (att.user_id !== me.id && me.role !== 'super_admin')) throw apiError(404, 'Sesi ujian tidak ditemukan.');
+    if (!att || (att.user_id !== me.id && !isSuperAdminRole(me.role))) throw apiError(404, 'Sesi ujian tidak ditemukan.');
     var act = mAtt[2] || '';
     var pAtt = safeJson(att.payload_json, {});
 
@@ -1475,7 +1679,7 @@ function dispatch(ss, method, path, query, body, token) {
 
   // ---- Admin (hanya Super Admin) ----
   if (path.indexOf('/admin/') === 0) {
-    if (me.role !== 'super_admin') throw apiError(403, 'Hanya Super Admin yang dapat membuka halaman ini.');
+    if (!isSuperAdminRole(me.role)) throw apiError(403, 'Hanya Super Admin yang dapat membuka halaman ini.');
 
     if (method === 'GET' && path === '/admin/dashboard') {
       var allQ = readAll(ss, TABS.SOAL);
@@ -1485,7 +1689,7 @@ function dispatch(ss, method, path, query, body, token) {
       var allC = readAll(ss, TABS.KATEGORI);
       var allAud = readAll(ss, TABS.AKTIVITAS).reverse();
       var weekAgo = Date.now() - 7 * 86400000;
-      var nonAdmin = users.filter(function (u) { return u.role !== 'super_admin'; });
+      var nonAdmin = users.filter(function (u) { return !isSuperAdminRole(u.role); });
       var byDay = {};
       for (var d = 6; d >= 0; d--) {
         var dk = wibDayKey(new Date(Date.now() - d * 86400000).toISOString());
