@@ -9,9 +9,6 @@
  *    (AKfycbyhIni9ulv3FggGFQ4S5pCY01m7b2tKpGZW4REtcl_HiN-mworK1Dd1RSniV6WgblUV) >
  *    ikon pensil (Edit) > Versi: Versi baru (New version) > Terapkan (Deploy).
  *    Pastikan: Execute as = Me, Who has access = Anyone.
- *
- * Catatan: Jika pernah lupa sandi Super Admin, jalankan fungsi "bukaSetupSuperAdmin" dari editor Apps Script
- * untuk membuka ulang halaman /setup tanpa menghapus bank soal.
  */
 
 var SHEET_ID = '1lOe4CYbOgabBWAlmesct4sCkr_OTsK7sEKHHlHFcKqM';
@@ -107,9 +104,10 @@ function getSecret() {
   return sec;
 }
 
-function signToken(userId, role) {
+function signToken(userId, role, email) {
   var payload = Utilities.base64EncodeWebSafe(JSON.stringify({
-    uid: userId,
+    uid: String(userId || ''),
+    email: String(email || '').trim().toLowerCase(),
     role: role,
     exp: Date.now() + 30 * 86400000,
   }));
@@ -126,7 +124,7 @@ function verifyToken(token) {
   try {
     var raw = Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString();
     var data = JSON.parse(raw);
-    if (!data || !data.uid || (data.exp && Date.now() > data.exp)) return null;
+    if (!data || (!data.uid && !data.email) || (data.exp && Date.now() > data.exp)) return null;
     return data;
   } catch (e) {
     return null;
@@ -135,6 +133,67 @@ function verifyToken(token) {
 
 function hashStoredPassword(salt, clientPasswordHash) {
   return sha256(salt + ':' + String(clientPasswordHash || ''));
+}
+
+function sha256B64(str) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str), Utilities.Charset.UTF_8));
+}
+
+function hmac256B64(str, secret) {
+  return Utilities.base64Encode(Utilities.computeHmacSha256Signature(String(str), String(secret)));
+}
+
+function verifyStoredPassword(found, clientPasswordHash) {
+  var stored = String((found && found.password_hash) || '').trim();
+  var pw = String(clientPasswordHash || '').trim();
+  if (!stored || !pw) return false;
+  var storedLow = stored.toLowerCase();
+  var pwLow = pw.toLowerCase();
+
+  var salt = String((found && found.salt) || '').trim();
+  if (salt) {
+    if (sha256(salt + ':' + pw) === storedLow) return true;
+    if (sha256(pw + ':' + salt) === storedLow) return true;
+    if (sha256(salt + pw) === storedLow) return true;
+    if (sha256(pw + salt) === storedLow) return true;
+    if (hmac256(pw, salt) === storedLow) return true;
+    if (sha256B64(salt + ':' + pw) === stored) return true;
+    if (hmac256B64(pw, salt) === stored) return true;
+  }
+
+  if (storedLow === pwLow) return true;
+  if (sha256(pw) === storedLow || sha256B64(pw) === stored) return true;
+
+  var sep = stored.indexOf('$') !== -1 ? '$' : (stored.indexOf(':') !== -1 ? ':' : '');
+  if (sep) {
+    var parts = stored.split(sep);
+    var pSalt = parts.length === 2 ? parts[0] : (parts.length >= 3 ? parts[parts.length - 2] : '');
+    var pHash = parts.length >= 2 ? parts[parts.length - 1] : '';
+    if (pSalt && pHash) {
+      var pHashLow = pHash.toLowerCase();
+      if (sha256(pSalt + ':' + pw) === pHashLow) return true;
+      if (sha256(pw + ':' + pSalt) === pHashLow) return true;
+      if (sha256(pSalt + pw) === pHashLow) return true;
+      if (sha256(pw + pSalt) === pHashLow) return true;
+      if (hmac256(pw, pSalt) === pHashLow) return true;
+      if (sha256B64(pSalt + ':' + pw) === pHash) return true;
+      if (sha256B64(pSalt + pw) === pHash) return true;
+      if (hmac256B64(pw, pSalt) === pHash) return true;
+    }
+  }
+
+  try {
+    var allProps = PropertiesService.getScriptProperties().getProperties();
+    var pKeys = Object.keys(allProps);
+    for (var i = 0; i < pKeys.length; i++) {
+      var secVal = String(allProps[pKeys[i]] || '');
+      if (!secVal) continue;
+      if (hmac256(pw, secVal) === storedLow || hmac256B64(pw, secVal) === stored) return true;
+      if (sha256(secVal + ':' + pw) === storedLow || sha256(pw + ':' + secVal) === storedLow) return true;
+    }
+  } catch (e) {}
+
+  return false;
 }
 
 function getSS() {
@@ -236,13 +295,13 @@ TAB_COL_ALIASES[TABS.UJIAN] = {
   created_at: 'created_at', dibuat: 'created_at',
 };
 TAB_COL_ALIASES[TABS.PENGGUNA] = {
-  id: 'id',
+  id: 'id', uid: 'id',
   name: 'name', nama: 'name', nama_lengkap: 'name',
-  email: 'email', surel: 'email',
-  password_hash: 'password_hash', sandi: 'password_hash', kata_sandi: 'password_hash', hash_sandi: 'password_hash', password: 'password_hash',
-  salt: 'salt', garam: 'salt',
-  role: 'role', peran: 'role',
-  is_active: 'is_active', aktif: 'is_active', status_aktif: 'is_active',
+  email: 'email', surel: 'email', alamat_email: 'email',
+  password_hash: 'password_hash', sandi: 'password_hash', kata_sandi: 'password_hash', hash_sandi: 'password_hash', sandi_hash: 'password_hash', password: 'password_hash', hash: 'password_hash',
+  salt: 'salt', garam: 'salt', sandi_garam: 'salt',
+  role: 'role', peran: 'role', jabatan: 'role', hak_akses: 'role', akses: 'role', level: 'role',
+  is_active: 'is_active', aktif: 'is_active', status_aktif: 'is_active', status: 'is_active',
   plan: 'plan', paket: 'plan', langganan: 'plan',
   premium_until: 'premium_until', berlaku_sampai: 'premium_until', premium_sampai: 'premium_until', masa_aktif: 'premium_until',
   reset_at: 'reset_at', reset_pada: 'reset_at',
@@ -307,8 +366,14 @@ function canonicalCol(tabName, raw) {
 }
 
 function isSuperAdminRole(role) {
-  var r = String(role || '').toLowerCase().trim();
-  return r === 'super_admin' || r === 'superadmin';
+  var r = String(role || '').toLowerCase().trim().replace(/[\s\-]+/g, '_');
+  return r === 'super_admin' || r === 'superadmin' || r === 'admin';
+}
+
+function isUserActive(u) {
+  if (!u) return false;
+  if (u.is_active === undefined || u.is_active === null || String(u.is_active).trim() === '') return true;
+  return asBool(u.is_active);
 }
 
 function ensureSheetHeaders(sh, tabName) {
@@ -373,7 +438,9 @@ function readAll(ss, name) {
       if (val !== '' && val !== null && val !== undefined) empty = false;
       if (val instanceof Date) val = val.toISOString();
       obj._cols.push(val);
-      if (hdr[c]) obj[hdr[c]] = val;
+      if (hdr[c] && (obj[hdr[c]] === undefined || obj[hdr[c]] === '' || val !== '')) {
+        obj[hdr[c]] = val;
+      }
       if (canonHdr[c] && (obj[canonHdr[c]] === undefined || obj[canonHdr[c]] === '')) {
         obj[canonHdr[c]] = val;
       }
@@ -686,26 +753,6 @@ function kunciAkses() {
   getRootFolder().setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
   Logger.log('Akses Google Sheet dan Folder Drive berhasil dikunci (Private).');
   return { ok: true };
-}
-
-/**
- * Jalankan fungsi ini dari editor Apps Script jika ingin membuka ulang halaman /setup
- * untuk membuat akun Super Admin baru tanpa menghapus bank soal atau riwayat ujian.
- */
-function bukaSetupSuperAdmin() {
-  clearRequestCache();
-  var ss = getSS();
-  var users = readAll(ss, TABS.PENGGUNA);
-  var changed = 0;
-  for (var i = 0; i < users.length; i++) {
-    if (isSuperAdminRole(users[i].role)) {
-      users[i].is_active = false;
-      updateRow(ss, TABS.PENGGUNA, users[i]._row, users[i]);
-      changed++;
-    }
-  }
-  Logger.log('Halaman /setup Super Admin dibuka kembali (' + changed + ' akun lama dinonaktifkan).');
-  return { ok: true, deactivated: changed };
 }
 
 // ---- HTTP Entrypoints ----
@@ -1265,7 +1312,7 @@ function pickDemoQuestions(ss, excludeIds, limit) {
 
 function dispatch(ss, method, path, query, body, token) {
   var users = readAll(ss, TABS.PENGGUNA);
-  var hasAdmin = users.some(function (u) { return isSuperAdminRole(u.role) && asBool(u.is_active); });
+  var hasAdmin = users.some(function (u) { return isSuperAdminRole(u.role) && isUserActive(u); });
 
   // Publik
   if (method === 'GET' && path === '/awal') {
@@ -1330,19 +1377,20 @@ function dispatch(ss, method, path, query, body, token) {
     var found = null;
     for (var i = 0; i < users.length; i++) {
       if (String(users[i].email).toLowerCase() === lEmail) {
-        if (!found || asBool(users[i].is_active)) found = users[i];
-        if (asBool(users[i].is_active)) break;
+        if (!found || isUserActive(users[i])) found = users[i];
+        if (isUserActive(users[i])) break;
       }
     }
-    if (!found || hashStoredPassword(found.salt, body.password) !== String(found.password_hash)) {
+    if (!found || !verifyStoredPassword(found, body.password)) {
       throw apiError(401, 'Email atau kata sandi salah.');
     }
-    if (!asBool(found.is_active)) throw apiError(403, 'Akun dinonaktifkan oleh admin.');
+    if (!isUserActive(found)) throw apiError(403, 'Akun dinonaktifkan oleh admin.');
+    if (!found.id) found.id = uid('usr');
     found.last_login_at = nowIso();
     updateRow(ss, TABS.PENGGUNA, found._row, found);
     addAudit(ss, found, 'auth.login', { email: lEmail });
     var foundRole = isSuperAdminRole(found.role) ? 'super_admin' : (found.role || 'user');
-    return { accessToken: signToken(found.id, foundRole), user: { id: found.id, name: found.name, email: found.email, role: foundRole } };
+    return { accessToken: signToken(found.id, foundRole, found.email), user: { id: String(found.id), name: found.name, email: found.email, role: foundRole } };
   }
 
   // Media (boleh diakses publik/terautentikasi untuk menampilkan gambar soal & jawaban dari Drive)
@@ -1358,9 +1406,12 @@ function dispatch(ss, method, path, query, body, token) {
   if (!tok) throw apiError(401, 'Sesi berakhir. Silakan masuk kembali.', 'unauthorized');
   var me = null;
   for (var ui = 0; ui < users.length; ui++) {
-    if (users[ui].id === tok.uid) { me = users[ui]; break; }
+    if ((tok.uid && String(users[ui].id) === String(tok.uid)) || (tok.email && String(users[ui].email).trim().toLowerCase() === tok.email)) {
+      if (!me || isUserActive(users[ui])) me = users[ui];
+      if (isUserActive(users[ui])) break;
+    }
   }
-  if (!me || !asBool(me.is_active)) throw apiError(401, 'Akun tidak aktif.', 'unauthorized');
+  if (!me || !isUserActive(me)) throw apiError(401, 'Akun tidak aktif.', 'unauthorized');
   var meRole = isSuperAdminRole(me.role) ? 'super_admin' : (me.role || 'user');
 
   if (method === 'GET' && path === '/auth/me') {
@@ -1372,7 +1423,7 @@ function dispatch(ss, method, path, query, body, token) {
     return { user: { id: me.id, name: me.name, email: me.email, role: meRole } };
   }
   if (method === 'POST' && path === '/auth/change-password') {
-    if (hashStoredPassword(me.salt, body.currentPassword) !== String(me.password_hash)) {
+    if (!verifyStoredPassword(me, body.currentPassword)) {
       throw apiError(400, 'Kata sandi lama salah.');
     }
     var nSalt = uid('salt');
