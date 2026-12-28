@@ -160,7 +160,7 @@ async function main() {
       index: false,
       setHeaders: (res, filePath) => {
         if (path.basename(filePath) === 'index-9bdc951b.js') {
-          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         } else {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
@@ -185,7 +185,7 @@ async function main() {
   });
 
   app.get(['/Jlallah/', '/Jlallah/*'], (_req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(indexHtml);
   });
 
