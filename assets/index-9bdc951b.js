@@ -209,11 +209,68 @@ async function sbApi(m,rawP,b,rk){
   const mQ=p.match(/^\/admin\/questions\/([^/]+)$/);
   if(m==="GET"&&mQ){const q=st.qs.find(x=>x.id===mQ[1]);if(!q)throw new Tc(404,"Soal tidak ditemukan.","not_found");return q}
   if(m==="POST"&&p==="/admin/questions"){const nq={id:"sbq-"+Date.now(),code:(b.code||"SOAL-"+(st.qs.length+1)),category_id:b.categoryId||"cat-twk",category_code:(st.cats.find(c=>c.id===b.categoryId)||{code:"TWK"}).code,subcategory_id:b.subcategoryId||"",subcategory_name:"",type:"teks",body:b.body||"",options:(b.options||[]).map((o,i)=>({id:"opt-"+Date.now()+"-"+i,label:"ABCDE"[i],body:o.body||"",weight:Number(o.weight||0),isCorrect:o.label===b.answer,mediaId:null})),answer:b.answer||"A",explanation:b.explanation||"",questionMedia:[],explanationMedia:[],difficulty:b.difficulty||"sedang",status:b.status||"terbit",created_at:new Date().toISOString(),updated_at:new Date().toISOString()};st.qs.unshift(nq);return{id:nq.id}}
-  if(m==="GET"&&p==="/admin/exams")return{items:st.exams.map(e=>({...e,question_count:e.sections.reduce((s,x)=>s+x.count,0),attempt_count:st.attempts.filter(a=>a.exam_id===e.id).length}))};
+  if(m==="GET"&&p==="/admin/exams"){
+    const pub=st.qs.filter(q=>q.status==="terbit");
+    return{items:st.exams.map(e=>{
+      const secs=(e.sections||[]).map(sc=>{
+        const cid=sc.category_id||sc.categoryId||"";
+        const cnt=Number(sc.question_count!==undefined?sc.question_count:sc.count||0);
+        const cd=sc.code||(st.cats.find(c=>c.id===cid)||{code:"SKD"}).code;
+        return{category_id:cid,code:cd,count:cnt,question_count:cnt,score_correct:sc.score_correct??5,score_wrong:sc.score_wrong??0,score_empty:sc.score_empty??0,passing_score:sc.passing_score??sc.passingGrade??null};
+      });
+      const shrt=e.pick_mode==="manual"?[]:secs.map(sc=>{const hv=pub.filter(q=>q.category_id===sc.category_id).length;return hv<sc.count?{code:sc.code,have:hv,need:sc.count}:null}).filter(Boolean);
+      return{id:e.id,title:e.title,description:e.description||"",status:e.status,pick_mode:e.pick_mode||"acak",manual_count:(e.manualIds||[]).length,duration_minutes:e.duration_minutes||100,sections:secs,shortage:shrt,attempts:st.attempts.filter(a=>a.exam_id===e.id).length};
+    })};
+  }
+  if(m==="POST"&&p==="/admin/exams"){
+    const ne={id:"sb-ex-"+Date.now(),title:b.title||"Simulasi Baru",description:b.description||"",duration_minutes:Number(b.duration_minutes||100),status:b.status||"draf",pick_mode:b.pick_mode||"acak",shuffle_questions:!!b.shuffle_questions,shuffle_options:!!b.shuffle_options,allow_resume:b.allow_resume!==!1,max_attempts:Number(b.max_attempts||0),review_mode:b.review_mode||"langsung",opens_at:b.opens_at||null,closes_at:b.closes_at||null,sections:(b.sections||[]).map(sc=>({categoryId:sc.category_id||sc.categoryId,category_id:sc.category_id||sc.categoryId,count:Number(sc.question_count??sc.count??10),question_count:Number(sc.question_count??sc.count??10),score_correct:sc.score_correct??5,score_wrong:sc.score_wrong??0,score_empty:sc.score_empty??0,passing_score:sc.passing_score??null})),manualIds:b.question_ids||b.questionIds||[],created_at:new Date().toISOString()};
+    st.exams.unshift(ne);return{id:ne.id};
+  }
   const mEx=p.match(/^\/admin\/exams\/([^/]+)$/);
-  if(m==="GET"&&mEx){const e=st.exams.find(x=>x.id===mEx[1]);if(!e)throw new Tc(404,"Ujian tidak ditemukan.","not_found");return e}
+  if(mEx){
+    const ei=st.exams.findIndex(x=>x.id===mEx[1]);if(ei===-1)throw new Tc(404,"Ujian tidak ditemukan.","not_found");
+    const e=st.exams[ei];
+    if(m==="GET"){
+      const secs=(e.sections||[]).map(sc=>{const cid=sc.category_id||sc.categoryId||"";const cnt=Number(sc.question_count!==undefined?sc.question_count:sc.count||0);return{category_id:cid,code:sc.code||(st.cats.find(c=>c.id===cid)||{code:"SKD"}).code,question_count:cnt,count:cnt,score_correct:sc.score_correct??5,score_wrong:sc.score_wrong??0,score_empty:sc.score_empty??0,passing_score:sc.passing_score??sc.passingGrade??null}});
+      const mqs=(e.manualIds||[]).map(qid=>{const q=st.qs.find(x=>x.id===qid);return q?{id:q.id,code:q.code,category:q.category_code,body:q.body}:null}).filter(Boolean);
+      return{...e,sections:secs,questions:mqs,questionIds:e.manualIds||[]};
+    }
+    if(m==="PUT"){
+      Object.assign(e,{title:b.title||e.title,description:b.description||"",duration_minutes:Number(b.duration_minutes||100),status:b.status||e.status,pick_mode:b.pick_mode||"acak",shuffle_questions:!!b.shuffle_questions,shuffle_options:!!b.shuffle_options,allow_resume:b.allow_resume!==!1,max_attempts:Number(b.max_attempts||0),review_mode:b.review_mode||"langsung",opens_at:b.opens_at||null,closes_at:b.closes_at||null,sections:(b.sections||[]).map(sc=>({categoryId:sc.category_id||sc.categoryId,category_id:sc.category_id||sc.categoryId,count:Number(sc.question_count??sc.count??10),question_count:Number(sc.question_count??sc.count??10),score_correct:sc.score_correct??5,score_wrong:sc.score_wrong??0,score_empty:sc.score_empty??0,passing_score:sc.passing_score??null})),manualIds:b.question_ids||b.questionIds||[]});
+      return{id:e.id};
+    }
+    if(m==="DELETE"){st.exams.splice(ei,1);return{ok:!0}}
+  }
+  if(m==="POST"&&p==="/admin/questions/bulk"){
+    const ids=new Set((b&&b.ids)||[]),act=b&&b.action;
+    if(act==="hapus")st.qs=st.qs.filter(q=>!ids.has(q.id));
+    else st.qs.forEach(q=>{if(ids.has(q.id))q.status=act==="terbit"?"terbit":"draf"});
+    return{ok:!0};
+  }
+  if(m==="PUT"&&mQ){
+    const q=st.qs.find(x=>x.id===mQ[1]);if(!q)throw new Tc(404,"Soal tidak ditemukan.","not_found");
+    Object.assign(q,{code:b.code||q.code,body:b.body??q.body,explanation:b.explanation??q.explanation,difficulty:b.difficulty||q.difficulty,status:b.status||q.status,answer:b.answer??q.answer,updated_at:new Date().toISOString()});
+    return{id:q.id};
+  }
+  const mUsrAct=p.match(/^\/admin\/users\/([^/]+)\/(access|stats|premium|free|reset-limits)$/);
+  if(mUsrAct){
+    const u=st.users.find(x=>x.id===mUsrAct[1])||st.users[0],ua=mUsrAct[2];
+    if(ua==="access")return{access:_sbAccess(st,u)};
+    if(ua==="stats")return{totals:{attempts:0,exams:0,answered:0,correct:0,wrong:0,duration_ms:0,avg_time_ms:0,best:0},categories:st.cats.map(c=>({code:c.code,rate:0,avgMs:0})),trend:[],recommendations:[],insights:[]};
+    if(ua==="premium"){u.plan="premium";u.premium_until=new Date(Date.now()+Number((b&&b.days)||30)*864e5).toISOString();return{ok:!0}}
+    if(ua==="free"){u.plan="free";u.premium_until=null;return{ok:!0}}
+    if(ua==="reset-limits")return{ok:!0};
+  }
   if(m==="GET"&&p==="/admin/users")return{items:st.users,total:st.users.length,page:1,pages:1,limit:50};
-  if(m==="GET"&&p==="/admin/results")return{items:st.attempts.filter(a=>a.status==="selesai"),total:st.attempts.length,page:1,pages:1,limit:50};
+  if(m==="GET"&&p==="/admin/results"){
+    const done=st.attempts.filter(a=>a.status==="selesai").map(a=>{const u=st.users.find(x=>x.id===a.user_id)||{name:"Peserta",email:""};return{...a,name:u.name,email:u.email,sections:a.sections||[]}});
+    return{items:done,total:done.length,page:1,pages:1,limit:50};
+  }
+  const mRes=p.match(/^\/admin\/results\/([^/]+)$/);
+  if(m==="GET"&&mRes){
+    const att=st.attempts.find(a=>a.id===mRes[1]);if(!att)throw new Tc(404,"Hasil tidak ditemukan.","not_found");
+    return{attempt:att,sections:att.sections||[],peta:att.items.map((it,i)=>({index:i,answered:!!it.optionId,correct:!!it.correct,score:it.earned||0})),review:{open:!0},recommendations:[]};
+  }
   if(m==="GET"&&p==="/admin/learning-config")return st.cfg;
   if(m==="PUT"&&p==="/admin/learning-config"){st.cfg=b;return st.cfg}
   if(m==="GET"&&p==="/admin/subscription-requests")return{items:st.reqs,total:st.reqs.length,page:1,pages:1,limit:50};

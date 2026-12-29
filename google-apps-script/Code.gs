@@ -1997,10 +1997,24 @@ function dispatch(ss, method, path, query, body, token) {
       var exList = readAll(ss, TABS.UJIAN).reverse();
       var attsAll = readAll(ss, TABS.PENGERJAAN);
       var pubAll = readAll(ss, TABS.SOAL).filter(function (q) { return q.status === 'terbit'; });
+      var catById = {};
+      readAll(ss, TABS.KATEGORI).forEach(function (c) { catById[c.id] = c.code; });
       return {
         items: exList.map(function (e) {
-          var secs = safeJson(e.sections_json, []);
+          var rawSecs = safeJson(e.sections_json, []);
+          var secs = (Array.isArray(rawSecs) ? rawSecs : []).map(function (sc) {
+            var cid = sc.category_id || sc.categoryId || '';
+            var cnt = asNum(sc.question_count !== undefined ? sc.question_count : sc.count, 0);
+            return {
+              category_id: cid,
+              code: sc.code || catById[cid] || 'SKD',
+              count: cnt,
+              question_count: cnt,
+              passing_score: sc.passing_score !== undefined ? sc.passing_score : (sc.passingGrade || null),
+            };
+          });
           var mids = safeJson(e.manual_ids_json, []);
+          if (!Array.isArray(mids)) mids = [];
           var shrt = [];
           if (e.pick_mode !== 'manual') {
             for (var si = 0; si < secs.length; si++) {
@@ -2026,7 +2040,7 @@ function dispatch(ss, method, path, query, body, token) {
         max_attempts: asNum(body.max_attempts, 0), review_mode: String(body.review_mode || 'langsung'),
         opens_at: body.opens_at || '', closes_at: body.closes_at || '',
         sections_json: JSON.stringify(body.sections || []),
-        manual_ids_json: JSON.stringify(body.questionIds || []),
+        manual_ids_json: JSON.stringify(body.question_ids || body.questionIds || []),
         created_at: nowIso(),
       };
       appendObj(ss, TABS.UJIAN, eNew);
@@ -2038,6 +2052,14 @@ function dispatch(ss, method, path, query, body, token) {
       var exRow = readAll(ss, TABS.UJIAN).filter(function (e) { return e.id === mExId[1]; })[0];
       if (!exRow) throw apiError(404, 'Ujian tidak ditemukan.');
       if (method === 'GET') {
+        var exMids = safeJson(exRow.manual_ids_json, []);
+        var allQsEx = readAll(ss, TABS.SOAL);
+        var catCodeEx = {};
+        readAll(ss, TABS.KATEGORI).forEach(function (c) { catCodeEx[c.id] = c.code; });
+        var manQs = (Array.isArray(exMids) ? exMids : []).map(function (qid) {
+          var mq = allQsEx.filter(function (x) { return x.id === qid; })[0];
+          return mq ? { id: mq.id, code: mq.code, category: catCodeEx[mq.category_id] || '', body: mq.body } : null;
+        }).filter(Boolean);
         return {
           id: exRow.id, title: exRow.title, description: exRow.description,
           duration_minutes: asNum(exRow.duration_minutes, 100), status: exRow.status,
@@ -2045,7 +2067,7 @@ function dispatch(ss, method, path, query, body, token) {
           shuffle_options: asBool(exRow.shuffle_options), allow_resume: asBool(exRow.allow_resume),
           max_attempts: asNum(exRow.max_attempts, 0), review_mode: exRow.review_mode || 'langsung',
           opens_at: exRow.opens_at || null, closes_at: exRow.closes_at || null,
-          sections: safeJson(exRow.sections_json, []), questionIds: safeJson(exRow.manual_ids_json, []),
+          sections: safeJson(exRow.sections_json, []), questionIds: exMids, questions: manQs,
         };
       }
       if (method === 'PUT') {
@@ -2062,7 +2084,7 @@ function dispatch(ss, method, path, query, body, token) {
         exRow.opens_at = body.opens_at || '';
         exRow.closes_at = body.closes_at || '';
         exRow.sections_json = JSON.stringify(body.sections || []);
-        exRow.manual_ids_json = JSON.stringify(body.questionIds || []);
+        exRow.manual_ids_json = JSON.stringify(body.question_ids || body.questionIds || []);
         updateRow(ss, TABS.UJIAN, exRow._row, exRow);
         addAudit(ss, me, 'ujian.ubah', { judul: exRow.title });
         return { id: exRow.id };
