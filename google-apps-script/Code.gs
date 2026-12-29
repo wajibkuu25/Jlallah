@@ -2133,12 +2133,19 @@ function dispatch(ss, method, path, query, body, token) {
     // Pengguna
     if (method === 'GET' && path === '/admin/users') {
       var uq = String(query.q || '').toLowerCase();
+      var doneByUser = {};
+      readAll(ss, TABS.PENGERJAAN).forEach(function (a) {
+        if (a.status === 'selesai') doneByUser[a.user_id] = (doneByUser[a.user_id] || 0) + 1;
+      });
       var uList = users.filter(function (u) {
         return !uq || (String(u.name) + ' ' + String(u.email)).toLowerCase().indexOf(uq) !== -1;
       }).map(function (u) {
+        var ep = effectivePlan(u);
         return {
           id: u.id, name: u.name, email: u.email, role: u.role,
-          is_active: asBool(u.is_active), plan: effectivePlan(u),
+          is_active: asBool(u.is_active), plan: ep,
+          premium: !isSuperAdminRole(u.role) && ep === 'premium',
+          results: doneByUser[u.id] || 0,
           premium_until: u.premium_until || null, last_login_at: u.last_login_at || null, created_at: u.created_at,
         };
       });
@@ -2177,7 +2184,16 @@ function dispatch(ss, method, path, query, body, token) {
         addAudit(ss, me, 'pengguna.ubah', { email: tU.email });
         return { ok: true };
       }
-      if (method === 'GET' && uSub === 'access') return { access: computeAccess(ss, tU) };
+      if (method === 'GET' && uSub === 'access') {
+        var uHist = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === tU.id; }).reverse().slice(0, 30).map(function (a) {
+          return {
+            id: a.id, title: a.title, plan_code: a.plan_code || effectivePlan(tU),
+            finish_reason: a.finish_reason || 'selesai', started_at: a.started_at, finished_at: a.finished_at || null,
+            study_ms: asNum(a.duration_ms, 0), correct_count: asNum(a.correct, 0), wrong_count: asNum(a.wrong, 0),
+          };
+        });
+        return { access: computeAccess(ss, tU), history: uHist };
+      }
       if (method === 'GET' && uSub === 'stats') return computeStats(ss, tU.id);
       if (method === 'POST' && uSub === 'premium') {
         var days = Math.max(1, asNum(body.days, 30));
@@ -2211,11 +2227,13 @@ function dispatch(ss, method, path, query, body, token) {
       var resAll = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.status === 'selesai'; }).reverse().map(function (a) {
         var ow = uById[a.user_id] || { name: 'Peserta', email: '-' };
         var p = safeJson(a.payload_json, {});
+        var secsR = p.sections || [];
+        var ringkasR = secsR.length ? secsR.map(function (s) { return s.code + ' ' + s.score; }).join(', ') : '-';
         return {
           id: a.id, name: ow.name, email: ow.email, title: a.title,
           total_score: asNum(a.total_score, 0), max_score: asNum(a.max_score, 0),
           passed: a.passed === '' ? null : asBool(a.passed),
-          sections: p.sections || [], duration_ms: asNum(a.duration_ms, 0), finished_at: a.finished_at,
+          sections: secsR, ringkas: ringkasR, duration_ms: asNum(a.duration_ms, 0), finished_at: a.finished_at,
         };
       }).filter(function (x) {
         return !rq || (String(x.name) + ' ' + String(x.email) + ' ' + String(x.title)).toLowerCase().indexOf(rq) !== -1;
