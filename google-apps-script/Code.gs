@@ -5,10 +5,14 @@
  * 1. Hapus semua isi Code.gs / Kode.gs lama di editor Apps Script, tempel seluruh kode ini, lalu klik Simpan.
  * 2. Di dropdown pilih fungsi (sebelah tombol Jalankan/Run), pilih "pasang", lalu klik Jalankan (Run) 1 kali.
  *    (Opsional keamanan: pilih "kunciAkses" lalu klik Jalankan agar Sheet & Folder hanya bisa dibuka akun Anda).
- * 3. Klik Terapkan (Deploy) > Kelola deployment (Manage deployments) > pilih deployment Web App
+ * 3. Setiap kali memperbarui kode: JANGAN klik "Deployment baru", melainkan klik
+ *    Terapkan (Deploy) > Kelola deployment (Manage deployments) > pilih deployment tetap
  *    (AKfycbyhIni9ulv3FggGFQ4S5pCY01m7b2tKpGZW4REtcl_HiN-mworK1Dd1RSniV6WgblUV) >
  *    ikon pensil (Edit) > Versi: Versi baru (New version) > Terapkan (Deploy).
+ *    ID penerapan tetap sama selamanya sehingga website otomatis memakai versi terbaru tanpa update link lagi.
  *    Pastikan: Execute as = Me, Who has access = Anyone.
+ *
+ * Referensi Library Script ID: 19M_N-vJuLO3LoymPqxu_YB0LMymnZgB_8Ze4QcY-phJMpH1a4l5aR5qp
  */
 
 var SHEET_ID = '1lOe4CYbOgabBWAlmesct4sCkr_OTsK7sEKHHlHFcKqM';
