@@ -591,21 +591,24 @@ function isInstalled() {
 // ---- Fungsi instalasi & keamanan (dijalankan manual dari editor Apps Script) ----
 
 function defaultLearningConfig() {
+  var freePlan = {
+    code: 'free', name: 'FREE', is_active: true,
+    session_questions: 7, wrong_limit: 9, wrong_period: 'hari',
+    study_minutes: 45, study_period: 'hari',
+    feature_practice: true, feature_exam: false, feature_review: true,
+  };
+  var premiumPlan = {
+    code: 'premium', name: 'PREMIUM', is_active: true,
+    session_questions: 100, wrong_limit: 0, wrong_period: 'sesi',
+    study_minutes: null, study_period: 'hari',
+    feature_practice: true, feature_exam: true, feature_review: true,
+  };
   return {
-    plans: {
-      free: {
-        code: 'free', name: 'FREE', is_active: true,
-        session_questions: 7, wrong_limit: 9, wrong_period: 'hari',
-        study_minutes: 45, study_period: 'hari',
-        feature_practice: true, feature_exam: false, feature_review: true,
-      },
-      premium: {
-        code: 'premium', name: 'PREMIUM', is_active: true,
-        session_questions: 100, wrong_limit: 0, wrong_period: 'sesi',
-        study_minutes: null, study_period: 'hari',
-        feature_practice: true, feature_exam: true, feature_review: true,
-      },
-    },
+    restriction_enabled: true,
+    warn_minutes: 5,
+    free: freePlan,
+    premium: premiumPlan,
+    plans: { free: freePlan, premium: premiumPlan },
     packages: [
       { id: 'pkg-30', name: 'PREMIUM 30 Hari', days: 30, price: 49000 },
       { id: 'pkg-90', name: 'PREMIUM 90 Hari', days: 90, price: 119000 },
@@ -917,8 +920,24 @@ function loadCategories(ss) {
   });
 }
 
+function normalizeLearningConfig(raw) {
+  var def = defaultLearningConfig();
+  var src = raw || {};
+  var freePlan = Object.assign({}, def.free, (src.plans && src.plans.free) || {}, src.free || {});
+  var premiumPlan = Object.assign({}, def.premium, (src.plans && src.plans.premium) || {}, src.premium || {});
+  return {
+    restriction_enabled: src.restriction_enabled !== undefined ? !!src.restriction_enabled : true,
+    warn_minutes: src.warn_minutes !== undefined && src.warn_minutes !== null ? asNum(src.warn_minutes, 5) : 5,
+    free: freePlan,
+    premium: premiumPlan,
+    plans: { free: freePlan, premium: premiumPlan },
+    packages: Array.isArray(src.packages) ? src.packages : def.packages,
+    payment_info: src.payment_info !== undefined ? String(src.payment_info) : def.payment_info,
+  };
+}
+
 function getLearningConfig(ss) {
-  return getSetting(ss, 'learning_config', defaultLearningConfig());
+  return normalizeLearningConfig(getSetting(ss, 'learning_config', defaultLearningConfig()));
 }
 
 function effectivePlan(user) {
@@ -1496,9 +1515,23 @@ function dispatch(ss, method, path, query, body, token) {
     var allEx = readAll(ss, TABS.UJIAN).filter(function (e) { return e.status === 'terbit'; });
     var myA = readAll(ss, TABS.PENGERJAAN).filter(function (a) { return a.user_id === me.id; });
     var pubQs = readAll(ss, TABS.SOAL).filter(function (q) { return q.status === 'terbit'; });
+    var catByIdEx = {};
+    readAll(ss, TABS.KATEGORI).forEach(function (c) { catByIdEx[c.id] = c.code; });
     return {
+      access: computeAccess(ss, me),
       items: allEx.map(function (e) {
-        var secs = safeJson(e.sections_json, []);
+        var rawSecs = safeJson(e.sections_json, []);
+        var secs = rawSecs.map(function (s) {
+          var cid = s.category_id || s.categoryId || '';
+          var cnt = asNum(s.count !== undefined ? s.count : s.question_count, 0);
+          var passVal = s.passing !== undefined ? s.passing : (s.passing_score !== undefined ? s.passing_score : null);
+          return {
+            category_id: cid,
+            code: s.code || catByIdEx[cid] || 'SKD',
+            count: cnt,
+            passing: passVal === '' || passVal === undefined ? null : (passVal === null ? null : asNum(passVal, 0)),
+          };
+        });
         var manualIds = safeJson(e.manual_ids_json, []);
         var run = myA.filter(function (a) { return a.exam_id === e.id && a.status === 'berlangsung'; })[0];
         var doneC = myA.filter(function (a) { return a.exam_id === e.id && a.status === 'selesai'; }).length;
@@ -1737,7 +1770,8 @@ function dispatch(ss, method, path, query, body, token) {
   if (method === 'GET' && path === '/subscription') {
     var cfgS = getLearningConfig(ss);
     var reqs = readAll(ss, TABS.PERMINTAAN).filter(function (r) { return r.user_id === me.id; }).reverse();
-    return { plans: cfgS.plans, packages: cfgS.packages, paymentInfo: cfgS.payment_info, requests: reqs };
+    var isOpen = !!(cfgS.premium && cfgS.premium.is_active && (cfgS.packages || []).length > 0 && String(cfgS.payment_info || '').trim());
+    return { plans: cfgS.plans, packages: cfgS.packages, paymentInfo: cfgS.payment_info, open: isOpen, requests: reqs };
   }
   if (method === 'POST' && path === '/subscription/requests') {
     var cfgR = getLearningConfig(ss);
@@ -2213,15 +2247,18 @@ function dispatch(ss, method, path, query, body, token) {
       return getLearningConfig(ss);
     }
     if (method === 'PUT' && path === '/admin/learning-config') {
-      setSetting(ss, 'learning_config', body);
+      var savedCfg = normalizeLearningConfig(body);
+      setSetting(ss, 'learning_config', savedCfg);
       addAudit(ss, me, 'konfigurasi.belajar', {});
-      return body;
+      return savedCfg;
     }
 
     // Permintaan langganan
     if (method === 'GET' && path === '/admin/subscription-requests') {
       var stF = query.status || 'menunggu';
-      var listReq = readAll(ss, TABS.PERMINTAAN).reverse().filter(function (r) { return stF === 'semua' || r.status === stF; });
+      var listReq = readAll(ss, TABS.PERMINTAAN).reverse().filter(function (r) { return stF === 'semua' || r.status === stF; }).map(function (r) {
+        return Object.assign({}, r, { has_proof: !!r.proof_id });
+      });
       return { items: listReq, total: listReq.length, page: 1, pages: 1, limit: 50 };
     }
     var mReqSub = path.match(/^\/admin\/subscription-requests\/([^/]+)\/(proof|approve|reject)$/);
