@@ -139,8 +139,42 @@ function sha256B64(str) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str), Utilities.Charset.UTF_8));
 }
 
+function sha256B64Url(str) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str), Utilities.Charset.UTF_8)).replace(/=+$/, '');
+}
+
 function hmac256B64(str, secret) {
   return Utilities.base64Encode(Utilities.computeHmacSha256Signature(String(str), String(secret)));
+}
+
+function hmac256B64Url(str, secret) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(String(str), String(secret))).replace(/=+$/, '');
+}
+
+function matchSaltHash(salt, pw, targetHash) {
+  var hRaw = String(targetHash || '').trim();
+  var hLow = hRaw.toLowerCase();
+  var hUrl = hRaw.replace(/=+$/, '');
+  if (!hRaw) return false;
+  var combos = [
+    salt + ':' + pw,
+    pw + ':' + salt,
+    salt + '|' + pw,
+    pw + '|' + salt,
+    salt + '$' + pw,
+    pw + '$' + salt,
+    salt + pw,
+    pw + salt,
+  ];
+  for (var i = 0; i < combos.length; i++) {
+    if (sha256(combos[i]) === hLow) return true;
+    if (sha256B64(combos[i]) === hRaw) return true;
+    if (sha256B64Url(combos[i]) === hUrl) return true;
+  }
+  if (hmac256(pw, salt) === hLow || hmac256(salt, pw) === hLow) return true;
+  if (hmac256B64(pw, salt) === hRaw || hmac256B64(salt, pw) === hRaw) return true;
+  if (hmac256B64Url(pw, salt) === hUrl || hmac256B64Url(salt, pw) === hUrl) return true;
+  return false;
 }
 
 function verifyStoredPassword(found, clientPasswordHash) {
@@ -148,37 +182,31 @@ function verifyStoredPassword(found, clientPasswordHash) {
   var pw = String(clientPasswordHash || '').trim();
   if (!stored || !pw) return false;
   var storedLow = stored.toLowerCase();
+  var storedUrl = stored.replace(/=+$/, '');
   var pwLow = pw.toLowerCase();
 
   var salt = String((found && found.salt) || '').trim();
-  if (salt) {
-    if (sha256(salt + ':' + pw) === storedLow) return true;
-    if (sha256(pw + ':' + salt) === storedLow) return true;
-    if (sha256(salt + pw) === storedLow) return true;
-    if (sha256(pw + salt) === storedLow) return true;
-    if (hmac256(pw, salt) === storedLow) return true;
-    if (sha256B64(salt + ':' + pw) === stored) return true;
-    if (hmac256B64(pw, salt) === stored) return true;
-  }
+  if (salt && matchSaltHash(salt, pw, stored)) return true;
 
+  // Format langsung atau SHA-256 tunggal dari client PBKDF2 hash
   if (storedLow === pwLow) return true;
-  if (sha256(pw) === storedLow || sha256B64(pw) === stored) return true;
+  if (sha256(pw) === storedLow || sha256B64(pw) === stored || sha256B64Url(pw) === storedUrl) return true;
 
-  var sep = stored.indexOf('$') !== -1 ? '$' : (stored.indexOf(':') !== -1 ? ':' : '');
-  if (sep) {
+  var email = String((found && found.email) || '').trim().toLowerCase();
+  if (email && matchSaltHash(email, pw, stored)) return true;
+
+  // Format gabungan dalam 1 kolom: "salt:hash", "salt$hash", "salt|hash", "salt.hash", "v1:salt:hash", atau terbalik "hash:salt"
+  var seps = ['$', ':', '|', '.'];
+  for (var si = 0; si < seps.length; si++) {
+    var sep = seps[si];
+    if (stored.indexOf(sep) === -1) continue;
     var parts = stored.split(sep);
-    var pSalt = parts.length === 2 ? parts[0] : (parts.length >= 3 ? parts[parts.length - 2] : '');
-    var pHash = parts.length >= 2 ? parts[parts.length - 1] : '';
-    if (pSalt && pHash) {
-      var pHashLow = pHash.toLowerCase();
-      if (sha256(pSalt + ':' + pw) === pHashLow) return true;
-      if (sha256(pw + ':' + pSalt) === pHashLow) return true;
-      if (sha256(pSalt + pw) === pHashLow) return true;
-      if (sha256(pw + pSalt) === pHashLow) return true;
-      if (hmac256(pw, pSalt) === pHashLow) return true;
-      if (sha256B64(pSalt + ':' + pw) === pHash) return true;
-      if (sha256B64(pSalt + pw) === pHash) return true;
-      if (hmac256B64(pw, pSalt) === pHash) return true;
+    if (parts.length === 2) {
+      if (matchSaltHash(parts[0], pw, parts[1])) return true;
+      if (matchSaltHash(parts[1], pw, parts[0])) return true;
+    } else if (parts.length >= 3) {
+      if (matchSaltHash(parts[parts.length - 2], pw, parts[parts.length - 1])) return true;
+      if (matchSaltHash(parts[1], pw, parts[2])) return true;
     }
   }
 
@@ -188,8 +216,7 @@ function verifyStoredPassword(found, clientPasswordHash) {
     for (var i = 0; i < pKeys.length; i++) {
       var secVal = String(allProps[pKeys[i]] || '');
       if (!secVal) continue;
-      if (hmac256(pw, secVal) === storedLow || hmac256B64(pw, secVal) === stored) return true;
-      if (sha256(secVal + ':' + pw) === storedLow || sha256(pw + ':' + secVal) === storedLow) return true;
+      if (matchSaltHash(secVal, pw, stored)) return true;
     }
   } catch (e) {}
 
@@ -297,9 +324,9 @@ TAB_COL_ALIASES[TABS.UJIAN] = {
 TAB_COL_ALIASES[TABS.PENGGUNA] = {
   id: 'id', uid: 'id',
   name: 'name', nama: 'name', nama_lengkap: 'name',
-  email: 'email', surel: 'email', alamat_email: 'email',
-  password_hash: 'password_hash', sandi: 'password_hash', kata_sandi: 'password_hash', hash_sandi: 'password_hash', sandi_hash: 'password_hash', password: 'password_hash', hash: 'password_hash',
-  salt: 'salt', garam: 'salt', sandi_garam: 'salt',
+  email: 'email', surel: 'email', alamat_email: 'email', email_pengguna: 'email',
+  password_hash: 'password_hash', sandi: 'password_hash', kata_sandi: 'password_hash', hash_sandi: 'password_hash', sandi_hash: 'password_hash', hash_kata_sandi: 'password_hash', kunci_sandi: 'password_hash', pw_hash: 'password_hash', pass_hash: 'password_hash', password: 'password_hash', hash: 'password_hash',
+  salt: 'salt', garam: 'salt', sandi_garam: 'salt', garam_sandi: 'salt', salt_sandi: 'salt',
   role: 'role', peran: 'role', jabatan: 'role', hak_akses: 'role', akses: 'role', level: 'role',
   is_active: 'is_active', aktif: 'is_active', status_aktif: 'is_active', status: 'is_active',
   plan: 'plan', paket: 'plan', langganan: 'plan',
@@ -448,6 +475,15 @@ function readAll(ss, name) {
     if (name === TABS.PENGATURAN && obj.kunci === undefined && obj._cols.length >= 2) {
       obj.kunci = obj._cols[0];
       obj.nilai = obj._cols[1];
+    }
+    if (name === TABS.PENGGUNA && !obj.password_hash) {
+      for (var hc = 0; hc < obj._cols.length; hc++) {
+        var cv = String(obj._cols[hc] || '').trim();
+        if (cv.length >= 40 && cv.indexOf(' ') === -1 && cv.indexOf('@') === -1 && !/^\d{4}-\d{2}-\d{2}T/.test(cv) && cv !== String(obj.id || '')) {
+          obj.password_hash = cv;
+          break;
+        }
+      }
     }
     if (!empty) out.push(obj);
   }
@@ -765,7 +801,7 @@ function doGet() {
       ok: ready,
       aplikasi: 'Jlallah',
       terpasang: ready,
-      versi: 9,
+      versi: 10,
       masalah: ready ? null : 'Gagal memasang tabel di Google Sheet.',
     });
   } catch (err) {
@@ -773,7 +809,7 @@ function doGet() {
       ok: false,
       aplikasi: 'Jlallah',
       terpasang: false,
-      versi: 9,
+      versi: 10,
       masalah: String(err && err.message ? err.message : err),
     });
   }
